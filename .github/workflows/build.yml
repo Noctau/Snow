@@ -37,17 +37,23 @@ jobs:
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           ./scripts/windows.ps1
-          cl.exe /nologo /std:c++17 /EHsc /utf-8 /Febuild/tests.exe tests/world.cpp src/world.cpp src/snowballs.cpp
+          cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fe:build\tests.exe tests/world.cpp src/world.cpp src/snowballs.cpp
           if ($LASTEXITCODE) { throw 'Test compilation failed' }
           ./build/tests.exe
           if ($LASTEXITCODE) { throw 'Simulation failed' }
+          cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fe:build\raster-tests.exe tests/windows_raster.cpp src/paint.cpp src/world.cpp src/snowballs.cpp
+          if ($LASTEXITCODE) { throw 'Raster test compilation failed' }
+          ./build/raster-tests.exe
+          if ($LASTEXITCODE) { throw 'Raster tests failed' }
           $app = "$env:LOCALAPPDATA\Programs\Noctau\Snow"
-          $setup = Start-Process ./dist/Snow-Windows-Setup.exe -ArgumentList /S -PassThru -Wait
-          if ($setup.ExitCode -ne 0) { throw 'Installation failed' }
-          $run = Start-Process "$app\Snow.exe" -ArgumentList '--smoke' -PassThru
-          if (!$run.WaitForExit(30000) -or $run.ExitCode -ne 0) { throw 'Overlay smoke test failed' }
-          $remove = Start-Process "$app\Uninstall.exe" -ArgumentList "/S _?=$app" -PassThru -Wait
-          if ($remove.ExitCode -ne 0 -or (Test-Path "$app\Snow.exe")) { throw 'Uninstall failed' }
+          foreach ($package in './downloads/Snow-Windows-Setup.exe', './dist/Snow-Windows-Setup.exe') {
+            $setup = Start-Process $package -ArgumentList /S -PassThru -Wait
+            if ($setup.ExitCode -ne 0) { throw 'Installation failed' }
+            $run = Start-Process "$app\Snow.exe" -ArgumentList '--smoke' -PassThru
+            if (!$run.WaitForExit(30000) -or $run.ExitCode -ne 0) { throw 'Overlay smoke test failed' }
+            $remove = Start-Process "$app\Uninstall.exe" -ArgumentList "/S _?=$app" -PassThru -Wait
+            if ($remove.ExitCode -ne 0 -or (Test-Path "$app\Snow.exe")) { throw 'Uninstall failed' }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Snow-Windows

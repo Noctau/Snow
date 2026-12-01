@@ -11,8 +11,10 @@
 #include <gdiplus.h>
 // clang-format on
 #include "../menu.hpp"
-#include "../paint.hpp"
 #include "../window_tracking.hpp"
+#include "raster.hpp"
+#include <atomic>
+#include <chrono>
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <memory>
@@ -29,16 +31,18 @@ constexpr wchar_t key[] = L"Software\\Noctau\\Snow";
 constexpr wchar_t runKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr UINT trayEvent = WM_APP + 1;
+constexpr UINT frameEvent = WM_APP + 3;
 HINSTANCE instance;
 HWND host;
 UINT taskbarCreated;
 NOTIFYICONDATAW tray{};
 Settings cfg;
-std::unique_ptr<gd::Image> picture, badgeImage;
-bool suspended = false, locked = false, eco = false, smoke = false,
-     hasDrawn = false;
-UINT_PTR frameTimer = 0;
-ULONGLONG previous = 0, nextPowerCheck = 0;
+std::unique_ptr<gd::Bitmap> picture, badgeImage;
+bool suspended = false, locked = false, eco = false, smoke = false;
+unsigned smokeFrames = 0;
+HANDLE queueTimer = nullptr;
+std::atomic_bool framePending{false};
+double previous = 0, nextPowerCheck = 0;
 WindowTracking tracking;
 int currentRate = 0;
 DWORD readNumber(const wchar_t *name, DWORD fallback, DWORD limit) {
@@ -76,7 +80,7 @@ bool writeText(const wchar_t *path, const wchar_t *name,
   return writeValue(path, name, REG_SZ, text.c_str(),
                     DWORD((text.size() + 1) * sizeof(wchar_t)));
 }
-bool loadImage(const std::wstring &path, std::unique_ptr<gd::Image> &target) {
+bool loadImage(const std::wstring &path, std::unique_ptr<gd::Bitmap> &target) {
   if (path.empty())
     return false;
   auto image = std::make_unique<gd::Bitmap>(path.c_str());
@@ -96,7 +100,7 @@ bool loadImage(const std::wstring &path, std::unique_ptr<gd::Image> &target) {
   return true;
 }
 bool importImage(const wchar_t *path, bool vehicle) {
-  std::unique_ptr<gd::Image> image;
+  std::unique_ptr<gd::Bitmap> image;
   if (!loadImage(path, image))
     return false;
   PWSTR local = nullptr;
@@ -154,42 +158,22 @@ void preferences(bool save) {
   field(L"AutoPlow", cfg.autoPlow, 1);
 }
 
-class WinPainter final : public Painter {
-  gd::Graphics &g;
-  gd::SolidBrush brush{gd::Color()};
-  gd::Pen pen{gd::Color()};
-  gd::GraphicsState state{};
-  static gd::Color color(Ink c) { return gd::Color((c >> 8) | (c << 24)); }
-
+class WinPainter final : public DibPainter {
 public:
-  explicit WinPainter(gd::Graphics &graphics) : g(graphics) {}
-  void oval(float x, float y, float w, float h, Ink c) override {
-    brush.SetColor(color(c));
-    g.FillEllipse(&brush, x, y, w, h);
-  }
-  void polygon(const Point *pts, size_t n, Ink c) override {
-    std::vector<gd::PointF> path;
-    path.reserve(n);
-    for (size_t i = 0; i < n; ++i)
-      path.emplace_back(pts[i].x, pts[i].y);
-    brush.SetColor(color(c));
-    g.FillPolygon(&brush, path.data(), int(n));
-  }
-  void line(Point a, Point b, float width, Ink c) override {
-    pen.SetColor(color(c));
-    pen.SetWidth(width);
-    g.DrawLine(&pen, a.x, a.y, b.x, b.y);
-  }
-  void beginScenery(const std::vector<Rect> &windows) override {
-    state = g.Save();
-    for (auto r : windows)
-      g.ExcludeClip(gd::RectF(r.x, r.y, r.w, r.h));
-  }
-  void endScenery() override { g.Restore(state); }
+  using DibPainter::DibPainter;
   bool picture(Rect r, bool badge) override {
     auto &selected = badge ? badgeImage : ::picture;
-    return selected &&
-           g.DrawImage(selected.get(), gd::RectF(r.x, r.y, r.w, r.h)) == gd::Ok;
+    if (!selected)
+      return false;
+    gd::Rect area(0, 0, selected->GetWidth(), selected->GetHeight());
+    gd::BitmapData data{};
+    if (selected->LockBits(&area, gd::ImageLockModeRead, PixelFormat32bppPARGB,
+                           &data) != gd::Ok)
+      return false;
+    image(r, static_cast<const uint8_t *>(data.Scan0), area.Width, area.Height,
+          data.Stride);
+    selected->UnlockBits(&data);
+    return true;
   }
 };
 struct Layer {
@@ -199,11 +183,11 @@ struct Layer {
   HDC dc = nullptr;
   HBITMAP dib = nullptr;
   HGDIOBJ original = nullptr;
-  std::unique_ptr<gd::Bitmap> bitmap;
+  std::unique_ptr<WinPainter> painter;
   std::unique_ptr<World> world;
   bool full = false;
   ~Layer() {
-    bitmap.reset();
+    painter.reset();
     if (dc && original)
       SelectObject(dc, original);
     if (dib)
@@ -243,20 +227,15 @@ struct Layer {
     if (!hwnd || !dc || !dib || !bits)
       return false;
     original = SelectObject(dc, dib);
-    bitmap = std::make_unique<gd::Bitmap>(w, h, 4 * w, PixelFormat32bppPARGB,
-                                          static_cast<BYTE *>(bits));
-    return bitmap->GetLastStatus() == gd::Ok;
+    if (!original || original == HGDI_ERROR)
+      return false;
+    painter = std::make_unique<WinPainter>(static_cast<uint32_t *>(bits), w, h,
+                                           scale);
+    return true;
   }
   bool draw() {
-    {
-      gd::Graphics g(bitmap.get());
-      g.Clear(gd::Color(0, 0, 0, 0));
-      g.SetPageUnit(gd::UnitPixel);
-      g.ScaleTransform(scale, scale);
-      g.SetSmoothingMode(gd::SmoothingModeAntiAlias);
-      WinPainter painter(g);
-      paint(painter, *world, cfg);
-    }
+    painter->clearFrame();
+    paint(*painter, *world, cfg);
     SIZE size{bounds.right - bounds.left, bounds.bottom - bounds.top};
     POINT dst{bounds.left, bounds.top}, src{};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
@@ -292,10 +271,6 @@ BOOL CALLBACK collect(HWND hwnd, LPARAM param) {
   GetWindowThreadProcessId(hwnd, &pid);
   if (pid == GetCurrentProcessId())
     return TRUE;
-  DWORD cloaked = 0;
-  DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
-  if (cloaked)
-    return TRUE;
   wchar_t cls[128]{};
   GetClassNameW(hwnd, cls, 128);
   bool taskbar = wcscmp(cls, L"Shell_TrayWnd") == 0 ||
@@ -304,6 +279,10 @@ BOOL CALLBACK collect(HWND hwnd, LPARAM param) {
     return TRUE;
   if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 ||
       hwnd == GetShellWindow())
+    return TRUE;
+  DWORD cloaked = 0;
+  DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+  if (cloaked)
     return TRUE;
   RECT rect{};
   if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rect,
@@ -342,12 +321,41 @@ bool geometry() {
   }
   return changed;
 }
-void setFrameRate(int rate) {
-  if (frameTimer && currentRate == rate)
-    return;
-  frameTimer = SetTimer(host, 1, 1000 / rate, nullptr);
-  currentRate = rate;
+// Keep at most one frame in the UI queue, including the frame being drawn.
+VOID CALLBACK requestFrame(void *window, BOOLEAN) {
+  if (!framePending.exchange(true) &&
+      !PostMessageW(static_cast<HWND>(window), frameEvent, 0, 0))
+    framePending.store(false);
 }
+void stopFrames() {
+  if (queueTimer) {
+    DeleteTimerQueueTimer(nullptr, queueTimer, INVALID_HANDLE_VALUE);
+    queueTimer = nullptr;
+  } else if (currentRate) {
+    KillTimer(host, 1);
+  }
+  currentRate = 0;
+}
+void setFrameRate(int rate) {
+  if (currentRate == rate)
+    return;
+  DWORD interval = (1000 + rate / 2) / rate;
+  if (queueTimer &&
+      ChangeTimerQueueTimer(nullptr, queueTimer, interval, interval)) {
+    currentRate = rate;
+    return;
+  }
+  stopFrames();
+  HANDLE timer = nullptr;
+  if (CreateTimerQueueTimer(&timer, nullptr, requestFrame, host, interval,
+                            interval, WT_EXECUTEDEFAULT)) {
+    queueTimer = timer;
+    currentRate = rate;
+  } else if (SetTimer(host, 1, interval, nullptr)) {
+    currentRate = rate;
+  }
+}
+void tick();
 void schedule() {
   for (auto &l : layers)
     l->world->interruptBrush();
@@ -355,20 +363,18 @@ void schedule() {
   nextPowerCheck = 0;
   tracking.invalidate();
   if (cfg.paused || suspended || locked) {
-    if (frameTimer)
-      KillTimer(host, 1);
-    frameTimer = 0;
+    stopFrames();
     for (auto &l : layers)
       ShowWindow(l->hwnd, SW_HIDE);
   } else {
-    setFrameRate(tracking.frameRate(GetTickCount64() / 1000., eco));
+    tick();
   }
 }
 void tick() {
-  if (!frameTimer)
+  if (cfg.paused || suspended || locked)
     return;
-  ULONGLONG now = GetTickCount64();
-  double seconds = now / 1000.;
+  const auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
+  const double seconds = std::chrono::duration<double>(elapsed).count();
   POINT pos{};
   GetCursorPos(&pos);
   const int primary = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
@@ -376,16 +382,17 @@ void tick() {
   if (tracking.shouldSample(seconds, pressed, {float(pos.x), float(pos.y)}) &&
       geometry())
     tracking.geometryChanged(seconds);
-  if (now >= nextPowerCheck) {
+  if (seconds >= nextPowerCheck) {
     SYSTEM_POWER_STATUS power{};
     eco = cfg.power && GetSystemPowerStatus(&power) &&
-          (power.SystemStatusFlag == 1 || power.ACLineStatus == 0);
-    nextPowerCheck = now + 1000;
+          power.SystemStatusFlag == 1;
+    nextPowerCheck = seconds + 1;
   }
   const int rate = tracking.frameRate(seconds, eco);
   setFrameRate(rate);
-  float dt = previous ? (now - previous) / 1000.f : 1.f / rate;
-  previous = now;
+  float dt = previous ? float(seconds - previous) : 1.f / rate;
+  previous = seconds;
+  bool allPresented = true;
   for (auto &l : layers) {
     if (l->full && cfg.fullscreen) {
       l->world->interruptBrush();
@@ -397,9 +404,11 @@ void tick() {
                    {(pos.x - l->bounds.left) / l->scale,
                     (pos.y - l->bounds.top) / l->scale},
                    cfg, eco, tracking.isDragFrame(seconds));
-    if (l->draw())
-      hasDrawn = true;
+    if (!l->draw())
+      allPresented = false;
   }
+  if (smoke && allPresented && !layers.empty())
+    ++smokeFrames;
 }
 void action(int c) {
   if (c == Quit) {
@@ -518,8 +527,13 @@ LRESULT CALLBACK controller(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP || lp == NIN_KEYSELECT)
       showMenu();
     return 0;
+  case frameEvent:
+    if (currentRate)
+      tick();
+    framePending.store(false);
+    return 0;
   case WM_TIMER:
-    if (wp == 1)
+    if (wp == 1 && currentRate && !queueTimer)
       tick();
     if (wp == 2) {
       KillTimer(hwnd, 2);
@@ -557,6 +571,7 @@ LRESULT CALLBACK controller(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     DestroyWindow(hwnd);
     return 0;
   case WM_DESTROY:
+    stopFrames();
     Shell_NotifyIconW(NIM_DELETE, &tray);
     PostQuitMessage(0);
     return 0;
@@ -600,9 +615,6 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, LPWSTR args, int) {
   SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
   cfg.paused = !animations;
   preferences(false);
-  loadImage(readText(key, L"Badge"), badgeImage);
-  if (!loadImage(readText(key, L"Picture"), picture) && cfg.vehicle == 3)
-    cfg.vehicle = 0;
   if (smoke) {
     cfg.paused = false;
     cfg.fullscreen = false;
@@ -618,19 +630,29 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, LPWSTR args, int) {
   host = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Snow", WS_POPUP,
                          0, 0, 1, 1, nullptr, nullptr, app, nullptr);
   taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-  if (!host || !addTray()) {
-    if (!smoke)
-      MessageBoxW(nullptr, L"Не удалось добавить Snow в область уведомлений.",
-                  L"Snow", MB_ICONERROR);
+  if (!host)
     return 1;
-  }
-  WTSRegisterSessionNotification(host, NOTIFY_FOR_THIS_SESSION);
   displays();
   if (layers.empty()) {
     DestroyWindow(host);
     return 1;
   }
   schedule();
+  const bool firstFrame = smokeFrames > 0;
+  if (!addTray()) {
+    if (!smoke)
+      MessageBoxW(nullptr, L"Не удалось добавить Snow в область уведомлений.",
+                  L"Snow", MB_ICONERROR);
+    DestroyWindow(host);
+    layers.clear();
+    gd::GdiplusShutdown(token);
+    CloseHandle(mutex);
+    return 1;
+  }
+  WTSRegisterSessionNotification(host, NOTIFY_FOR_THIS_SESSION);
+  loadImage(readText(key, L"Badge"), badgeImage);
+  if (!loadImage(readText(key, L"Picture"), picture) && cfg.vehicle == 3)
+    cfg.vehicle = 0;
   if (smoke)
     SetTimer(host, 2, 2200, nullptr);
   MSG msg{};
@@ -643,5 +665,5 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, LPWSTR args, int) {
   badgeImage.reset();
   gd::GdiplusShutdown(token);
   CloseHandle(mutex);
-  return smoke && !hasDrawn ? 3 : 0;
+  return smoke && (!firstFrame || smokeFrames < 3) ? 3 : 0;
 }

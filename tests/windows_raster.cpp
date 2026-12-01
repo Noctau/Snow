@@ -1,0 +1,68 @@
+#include "../src/windows/raster.hpp"
+#include <cassert>
+
+using namespace snow;
+namespace {
+class TestPainter final : public DibPainter {
+public:
+  using DibPainter::DibPainter;
+  bool picture(Rect r, bool) override {
+    const uint32_t pixels[] = {0xffff0000, 0x80008000, 0xff0000ff, 0};
+    image(r, reinterpret_cast<const uint8_t *>(pixels), 2, 2, 8);
+    return true;
+  }
+};
+
+void primitives() {
+  constexpr int w = 67, h = 45;
+  std::vector<uint32_t> bits(w * h, ~0u);
+  TestPainter p(bits.data(), w, h, 1);
+  auto at = [&](int x, int y) { return bits[y * w + x]; };
+  p.oval(-10, -10, 25, 25, 0xff000080);
+  assert(at(0, 0) == 0x80800000);
+  p.oval(-10, -10, 25, 25, 0x0000ff80);
+  assert(at(0, 0) == 0xc0400080);
+  std::vector<Rect> windows{{14, 14, 4, 4}};
+  p.beginScenery(windows);
+  p.shape({{10, 10}, {21, 10}, {21, 21}, {10, 21}}, 0xffffffff);
+  p.endScenery();
+  assert(at(15, 15) == 0 && at(13, 15) == ~0u);
+  p.line({14, 15.5f}, {18, 15.5f}, 1, 0x00ff00ff);
+  assert(at(15, 15) == 0xff00ff00);
+  p.picture({65, 43, 2, 2}, false);
+  assert(at(65, 43) == 0xffff0000 && at(66, 43) == 0x80008000);
+  assert(at(65, 44) == 0xff0000ff && at(66, 44) == 0);
+  p.clearFrame();
+  assert(std::all_of(bits.begin(), bits.end(), [](auto v) { return !v; }));
+}
+
+void movingScene(float scale) {
+  constexpr int w = 483, h = 291;
+  World world(w / scale, h / scale, 758);
+  Settings cfg;
+  cfg.scene = 1;
+  cfg.lights = true;
+  world.layout({{1, {12, 115, 123, 80}}, {2, {150, 100, 140, 80}}},
+               h / scale - 7);
+  world.snowman();
+  world.plow();
+  std::vector<uint32_t> frames(w * h), reference(w * h);
+  TestPainter persistent(frames.data(), w, h, scale);
+  for (int i = 0; i < 16; ++i) {
+    world.step(1.f / 30, {float(i * 5), 27}, cfg, false);
+    persistent.clearFrame();
+    paint(persistent, world, cfg);
+    TestPainter fresh(reference.data(), w, h, scale);
+    paint(fresh, world, cfg);
+    assert(frames == reference);
+    assert(std::any_of(frames.begin(), frames.end(),
+                       [](auto v) { return v >> 24; }));
+  }
+}
+} // namespace
+int main() {
+  primitives();
+  movingScene(1);
+  movingScene(1.5f);
+  movingScene(2);
+}
