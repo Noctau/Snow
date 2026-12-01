@@ -220,74 +220,46 @@ static void buildWithSnowballs() {
   assert(w.balls.empty());
 }
 
-static void throwSnowballs() {
+static void carryAcrossDesktop() {
   World w(640, 360);
   Settings s;
-  s.autoPlow = false;
   s.tool = 2;
+  s.autoPlow = false;
+  w.layout({{12, {120, 170, 320, 80}}}, 360);
   auto frame = [&](Point p) { w.step(1.f / 60, p, s); };
   auto hover = [&](Point p) {
     for (int i = 0; i < 24; ++i)
       frame(p);
   };
-  // Roll a ball, lift it, carry slowly, then flick hard to the right.
-  std::fill(w.surfaces.back().depth.begin(), w.surfaces.back().depth.end(), 12);
+  auto &ground = w.surfaces.back();
+  std::fill(ground.depth.begin(), ground.depth.end(), 12);
   frame({55, 353});
   frame({65, 350});
   float r = w.heldBall();
   assert(r >= 3);
   frame({65, 270});
-  frame({70, 264});
+  frame({400, 90});
+  assert(w.heldBall() == r && w.balls.empty());
+  hover({400, 90});
+  assert(w.heldBall() == 0 && w.balls.size() == 1 && w.balls[0].shelf == 12);
+  auto center = w.balls[0].center(w.surfaces.front());
+  hover(center);
+  assert(w.heldBall() == r && w.balls.empty());
+  hover(center);
   assert(w.heldBall() == r);
-  frame({103, 249});
-  assert(w.heldBall() == 0 && w.flying.size() == 1 &&
-         w.flying[0].velocity.x > 0 && w.flying[0].velocity.y < 0);
-  auto launch = w.flying.front().center;
-  s.paused = true;
-  frame({0, 0});
-  s.paused = false;
-  assert(w.flying.front().center.x == launch.x);
-  s.tool = 0;
-  for (int i = 0; i < 360 && !w.flying.empty(); ++i)
-    frame({0, 0});
-  assert(w.flying.empty() && w.balls.size() == 1 && w.balls[0].radius == r);
-  // Pick up an existing ball on a snowy ledge; it stays held until the cursor
-  // moves.
-  auto c = w.balls.front().center(w.surfaces.back());
-  s.tool = 2;
-  hover(c);
-  assert(w.balls.empty() && w.heldBall() == r);
-  hover(c);
+  frame({20, 90});
+  frame({565, 190});
   assert(w.heldBall() == r);
-  frame({c.x - 38, c.y - 18});
-  assert(w.flying.size() == 1 && w.flying.front().velocity.x < 0);
-  w.clear();
-  assert(w.flying.empty());
-  w.layout({{12, {150, 175, 300, 90}}}, 360);
-  assert(w.placeBall({220, 100}, 12));
-  w.flying.push_back({{220, 30}, {0, 600}, 9});
-  for (int i = 0; i < 120 && !w.flying.empty(); ++i)
-    frame({0, 0});
-  assert(w.balls.size() == 2 && w.balls[1].shelf == 12);
-  assert(std::abs(w.balls[0].local.y - w.balls[1].local.y - 21) < .01f);
-  checkPacking(w);
-  // A fast side impact hits a settled ball even at the lowest frame rate.
-  w.flying.push_back({{155, 161}, {740, 0}, 5});
-  for (int i = 0; i < 2; ++i)
-    w.step(.06f, {0, 0}, s);
-  assert(w.flying.size() == 1 && w.flying[0].velocity.x < 0);
-  w.clear();
-  w.flying = {{{250, 65}, {400, 0}, 7}, {{288, 65}, {-400, 0}, 7}};
-  w.step(.05f, {0, 0}, s);
-  assert(w.flying.size() == 2 && w.flying[0].velocity.x < 0 &&
-         w.flying[1].velocity.x > 0);
+  hover({565, 190});
+  assert(w.balls.size() == 1 && w.balls[0].shelf == 0 &&
+         w.balls[0].radius == r);
 }
 
 int main() {
   dragTracking();
   sweepSnowman();
   buildWithSnowballs();
-  throwSnowballs();
+  carryAcrossDesktop();
   World w(640, 400, 81);
   Window front{7, {100, 50, 100, 150}}, back{9, {40, 110, 440, 200}};
   w.layout({front, back}, 380);

@@ -11,7 +11,8 @@ struct Painter {
   virtual void line(Point, Point, float, Ink) = 0;
   virtual void beginScenery(const std::vector<Rect> &) = 0;
   virtual void endScenery() = 0;
-  virtual void illustration(Illustration, Rect, int pose = 0) = 0;
+  virtual void illustration(Illustration, Rect, int frame = 0,
+                            bool mirror = false) = 0;
   virtual bool picture(Rect, bool badge = false) = 0;
   void shape(std::initializer_list<Point> p, Ink c) {
     polygon(p.begin(), p.size(), c);

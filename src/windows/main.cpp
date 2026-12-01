@@ -200,10 +200,11 @@ const std::vector<uint32_t> &winterArt() {
 class WinPainter final : public DibPainter {
 public:
   using DibPainter::DibPainter;
-  void illustration(Illustration id, Rect r, int pose) override {
+  void illustration(Illustration id, Rect r, int pose,
+                    bool mirror = false) override {
     const auto &pixels = winterArt();
     if (!pixels.empty())
-      drawTile(tileIndex(id, pose), r, pixels.data());
+      drawTile(tileIndex(id, pose), r, pixels.data(), mirror);
   }
   bool picture(Rect r, bool badge) override {
     auto &selected = badge ? badgeImage : ::picture;

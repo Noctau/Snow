@@ -84,10 +84,6 @@ struct Ball {
     return {s.frame.x + local.x, s.frame.y + local.y};
   }
 };
-struct FlyingBall {
-  Point center, velocity;
-  float radius;
-};
 enum class FragmentKind { Powder, Crust, Carrot, Scarf };
 struct Fragment {
   FragmentKind kind;
@@ -106,7 +102,7 @@ class World {
   void scatter(const SnowLayerShape &layer, Point impulse, bool head);
   void advanceFragments(float dt);
   void spawn(bool fill = false);
-  bool throwArmed = false, pickupReady = false, awaitingCarryMove = false;
+  bool pickupReady = false, awaitingCarryMove = false;
   float nextSettlement = 0;
   static constexpr size_t ballLimit = 144;
   void recognizeSnowmen();
@@ -116,7 +112,6 @@ class World {
   void restBall(const Surface &s, float x, float radius);
   int ballAt(Point p) const;
   bool pickUpBall(Point p);
-  void advanceFlyingBalls(float dt);
   void brush(Point p, float dt, int tool);
 
 public:
@@ -125,7 +120,6 @@ public:
   std::vector<Surface> surfaces;
   std::vector<Rect> occluders;
   std::vector<Ball> balls;
-  std::vector<FlyingBall> flying;
   std::vector<Fragment> fragments;
   World(float w, float h, uint32_t seed = 1);
   bool layout(const std::vector<Window> &frontToBack, float ground);
@@ -133,7 +127,6 @@ public:
             bool economical = false, bool draggingWindow = false);
   void interruptBrush() {
     brushStrokeStarted = false;
-    throwArmed = false;
     pickupReady = false;
     stillTime = 0;
   }

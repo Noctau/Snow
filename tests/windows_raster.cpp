@@ -6,7 +6,8 @@ namespace {
 class TestPainter final : public DibPainter {
 public:
   using DibPainter::DibPainter;
-  void illustration(Illustration id, Rect r, int pose) override {
+  void illustration(Illustration id, Rect r, int pose,
+                    bool mirror = false) override {
     static const auto sheet = [] {
       constexpr int stride = sheetWidth * artScale;
       std::vector<uint32_t> data(stride * sheetHeight * artScale);
@@ -18,7 +19,7 @@ public:
       }
       return data;
     }();
-    drawTile(tileIndex(id, pose), r, sheet.data());
+    drawTile(tileIndex(id, pose), r, sheet.data(), mirror);
   }
   bool picture(Rect r, bool) override {
     const uint32_t pixels[] = {0xffff0000, 0x80008000, 0xff0000ff, 0};
@@ -52,6 +53,29 @@ void primitives() {
   assert(std::all_of(bits.begin(), bits.end(), [](auto v) { return !v; }));
 }
 
+void panoramicGround(int width, int height, float scale) {
+  World world(width / scale, height / scale, 9);
+  float floor = world.height - 14;
+  Rect window{world.width * .3f, floor - 47, world.width * .32f, 60};
+  world.layout({{1, window}}, floor);
+  world.flakes.clear();
+  Settings cfg;
+  cfg.lights = false;
+  std::vector<uint32_t> pixels(size_t(width) * height);
+  TestPainter painter(pixels.data(), width, height, scale);
+  int y = int(floor * scale) - 2;
+  for (int mode = 1; mode <= 3; ++mode) {
+    painter.clearFrame();
+    cfg.scene = mode;
+    paint(painter, world, cfg);
+    for (int x = 0; x < width; ++x) {
+      bool covered = window.contains({(x + .5f) / scale, (y + .5f) / scale});
+      assert(bool(pixels[y * width + x]) == !covered);
+      assert(pixels[(height - 1) * width + x] == 0);
+    }
+  }
+}
+
 void movingScene(float scale) {
   constexpr int w = 483, h = 291;
   World world(w / scale, h / scale, 758);
@@ -78,6 +102,9 @@ void movingScene(float scale) {
 } // namespace
 int main() {
   primitives();
+  panoramicGround(394, 844, 1);
+  panoramicGround(1365, 800, 1.25f);
+  panoramicGround(3440, 1440, 1.5f);
   movingScene(1);
   movingScene(1.5f);
   movingScene(2);

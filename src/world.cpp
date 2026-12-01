@@ -146,7 +146,6 @@ void World::clear() {
   for (auto &s : surfaces)
     std::fill(s.depth.begin(), s.depth.end(), 0);
   balls.clear();
-  flying.clear();
   fragments.clear();
   interruptBrush();
   carried = 0;
@@ -305,30 +304,15 @@ void World::brush(Point p, float dt, int tool) {
   bool inside = p.x >= 0 && p.y >= 0 && p.x < width && p.y <= height;
   float travel = std::hypot(dx, dy);
   bool moved = inside && travel > .6f;
-  // Arm only once the collected ball has left the snow. Rolling fast along a
-  // ledge is still rolling; a subsequent flick launches from the last position.
-  if (tool == 2 && carried >= 3 && throwArmed &&
-      travel > std::max(8.f, 760.f * dt) &&
-      balls.size() + flying.size() < ballLimit) {
-    float scale = std::min(.72f / dt, 850.f / travel);
-    flying.push_back({lastMouse, {dx * scale, dy * scale}, carried});
-    carried = 0;
-    stillTime = 0;
-    throwArmed = pickupReady = false;
-    lastMouse = p;
-    brushStrokeStarted = false;
-    return;
-  }
   if (tool != 2 || !inside) {
     carried = 0;
-    throwArmed = pickupReady = false;
+    pickupReady = false;
   }
   if (moved && tool) {
     stillTime = 0;
     if (tool == 1 && brushStrokeStarted && !balls.empty())
       sweepBalls(p, dt);
     awaitingCarryMove = false;
-    bool gathering = false;
     bool overBall = tool == 2 && !carried && ballAt(p) >= 0;
     for (auto &s : surfaces) {
       if (overBall || p.y < s.frame.y - 45 || p.y > s.frame.y + 12 ||
@@ -342,13 +326,10 @@ void World::brush(Point p, float dt, int tool) {
            j <= std::min(int(s.depth.size()) - 1, idx + 3); ++j) {
         float take = std::min(s.depth[j], (4 - std::abs(idx - j)) * 1.3f);
         s.depth[j] -= take;
-        if (tool == 2 && take > 0 && balls.size() + flying.size() < ballLimit) {
+        if (tool == 2 && take > 0 && balls.size() < ballLimit)
           carried = std::min(17.f, std::max(3.f, carried) + take * .22f);
-          gathering = true;
-        }
       }
     }
-    throwArmed = tool == 2 && carried >= 3 && !gathering;
     pickupReady = tool == 2 && !carried;
     if (tool == 1)
       for (auto &f : flakes)
@@ -360,12 +341,11 @@ void World::brush(Point p, float dt, int tool) {
       if (carried) {
         if (placeBall(p, carried)) {
           carried = 0;
-          throwArmed = pickupReady = false;
+          pickupReady = false;
         }
       } else if (pickupReady && pickUpBall(p)) {
         stillTime = 0;
         pickupReady = false;
-        throwArmed = true;
         awaitingCarryMove = true;
       }
     }
@@ -394,7 +374,6 @@ void World::step(float dt, Point cursor, const Settings &cfg, bool economical,
     settleBuildings(false);
     nextSettlement = time + .15f;
   }
-  advanceFlyingBalls(dt);
   const float rate[] = {8, 22, 57};
   emission += dt * rate[cfg.weather] * std::clamp(width / 1200.f, .45f, 2.4f) *
               (economical ? .52f : 1.f);

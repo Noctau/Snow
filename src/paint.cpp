@@ -17,34 +17,61 @@ void chimneySmoke(Painter &p, Point chimney, float time, float scale) {
 }
 
 void scene(Painter &p, const World &w, int mode) {
-  // Shrink the whole vignette and its animated accents together on small
-  // displays.
-  const float k = std::min({1.f, w.width / sheetWidth, w.floorY / sceneHeight});
-  const float x = w.width - sheetWidth * k, y = w.floorY - sceneHeight * k;
-  auto point = [&](float dx, float dy) {
-    return Point{x + dx * k, y + dy * k};
-  };
-  Rect stage{x, y, sheetWidth * k, sceneHeight * k};
+  const auto id = Illustration(mode - 1);
+  const Panorama &art = panoramas[mode - 1];
+  const float k =
+      std::min({1.f, w.width / sheetWidth, w.floorY * .25f / sceneHeight});
+  const float h = sceneHeight * k, top = w.floorY - h;
+  const float extra = w.width - sheetWidth * k;
+  std::array<Rect, sections> bands{};
+  float left = 0;
+  Point light{};
+  for (int i = 0; i < sections; ++i) {
+    float native = art.cuts[i + 1] - art.cuts[i];
+    float right = (i == sections - 1)
+                      ? w.width
+                      : left + native * k + extra * art.share[i];
+    bands[i] = {left, top, right - left, h};
+    if (art.lightX >= art.cuts[i] && art.lightX < art.cuts[i + 1])
+      light = {left + (art.lightX - art.cuts[i]) * (right - left) / native,
+               top + art.lightY * k};
+    left = right;
+  }
   p.beginScenery(w.occluders);
   if (mode == 2) {
     float sweep = std::sin(w.time * .49f);
-    Point lamp = point(104, 36);
+    Point lamp = light;
     for (int i = 0; i < 12; ++i) {
       float from = i / 12.f, to = (i + 1) / 12.f;
       auto edge = [&](float t, float side) {
-        return point(104 + 133 * sweep * t, 36 + (side * 8 - 3) * t);
+        return Point{lamp.x + 133 * k * sweep * t,
+                     lamp.y + (side * 8 - 3) * k * t};
       };
       p.shape({edge(from, -1), edge(to, -1), edge(to, 1), edge(from, 1)},
               0xffe6af00u | uint32_t(43 * (1 - from) * std::abs(sweep)));
     }
-    p.illustration(Illustration::Lighthouse, stage);
-    disc(p, lamp.x, lamp.y, (1.3f + std::abs(sweep)) * k, 0xffdfa88c);
   } else {
-    bool station = mode == 3;
-    chimneySmoke(p, station ? point(57, 25) : point(239, 24), w.time, k);
-    p.illustration(station ? Illustration::Station : Illustration::Cabin,
-                   stage);
+    chimneySmoke(p, light, w.time, k);
   }
+  for (int i = 0; i < sections; ++i) {
+    Rect band = bands[i];
+    float sky = terrainTop(mode - 1, i) * k;
+    band.y += sky;
+    band.h -= sky;
+    float naturalWidth = (art.cuts[i + 1] - art.cuts[i]) * k;
+    // An odd number of alternating passes joins both neighbouring sections
+    // at their original edge pixels, including on ultrawide desktops.
+    int repeats = 1 + 2 * int(band.w / (3.f * naturalWidth));
+    if (art.cuts[i + 1] - art.cuts[i] < 48)
+      repeats = std::min(repeats, 3);
+    for (int part = 0; part < repeats; ++part) {
+      float x0 = band.x + band.w * part / repeats;
+      float x1 = band.x + band.w * (part + 1) / repeats;
+      p.illustration(id, {x0, band.y, x1 - x0, band.h}, i, part % 2 != 0);
+    }
+  }
+  if (mode == 2)
+    disc(p, light.x, light.y, 1.5f * k, 0xffdfa88c);
   p.endScenery();
 }
 void ball(Painter &p, Point center, float r,
@@ -203,17 +230,6 @@ void paint(Painter &p, const World &w, const Settings &settings) {
     for (auto &s : w.surfaces)
       if (s.id == b.shelf && s.exposed(s.frame.x + b.local.x))
         ball(p, b.center(s), b.radius, b.part);
-  for (const auto &b : w.flying) {
-    float speed = std::hypot(b.velocity.x, b.velocity.y);
-    if (speed > 120) {
-      float trail = std::min(.035f, 3 * b.radius / speed);
-      for (float k : {.6f, 1.f})
-        disc(p, b.center.x - b.velocity.x * trail * k,
-             b.center.y - b.velocity.y * trail * k,
-             b.radius * (.32f - .16f * k), 0xe2f3ff78);
-    }
-    ball(p, b.center, b.radius);
-  }
   for (const auto &f : w.fragments)
     fragment(p, f);
   if (w.plowX >= -100)

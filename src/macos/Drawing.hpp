@@ -92,13 +92,26 @@ public:
     }
   }
   void endScenery() override { CGContextRestoreGState(ctx); }
-  void illustration(snow::Illustration id, snow::Rect r, int pose) override {
+  void illustration(snow::Illustration id, snow::Rect r, int pose,
+                    bool mirror) override {
     auto img = art.get(snow::tileIndex(id, pose));
     if (!img)
       return;
+    if (static_cast<int>(id) < 3) {
+      // Adjacent strips share an exact device-pixel boundary at fractional
+      // display scales; Quartz otherwise blends both edges with the wallpaper.
+      auto left =
+          CGContextConvertPointToDeviceSpace(ctx, CGPointMake(r.x, r.y));
+      auto right =
+          CGContextConvertPointToDeviceSpace(ctx, CGPointMake(r.x + r.w, r.y));
+      left.x = std::round(left.x);
+      right.x = std::round(right.x);
+      r.x = CGContextConvertPointToUserSpace(ctx, left).x;
+      r.w = CGContextConvertPointToUserSpace(ctx, right).x - r.x;
+    }
     CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, r.x, r.y + r.h);
-    CGContextScaleCTM(ctx, 1, -1);
+    CGContextTranslateCTM(ctx, mirror ? r.x + r.w : r.x, r.y + r.h);
+    CGContextScaleCTM(ctx, mirror ? -1 : 1, -1);
     CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
     CGContextDrawImage(ctx, CGRectMake(0, 0, r.w, r.h), img);
     CGContextRestoreGState(ctx);

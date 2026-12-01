@@ -91,7 +91,7 @@ void World::restBall(const Surface &s, float x, float r) {
 }
 
 std::optional<Ball> World::placement(Point p, float r) const {
-  if (r < 3 || r > 17 || balls.size() + flying.size() >= ballLimit)
+  if (r < 3 || r > 17 || balls.size() >= ballLimit)
     return std::nullopt;
   const Surface *best = nullptr;
   for (auto &s : surfaces)
@@ -124,7 +124,7 @@ bool World::placeBall(Point p, float r) {
 }
 
 void World::snowman() {
-  if (balls.size() + flying.size() + 3 + (carried > 0 ? 1 : 0) > ballLimit)
+  if (balls.size() + 3 + (carried > 0 ? 1 : 0) > ballLimit)
     return;
   auto &ground = surfaces.back();
   for (int attempt = 0; attempt < 24; ++attempt) {
@@ -165,97 +165,5 @@ bool World::pickUpBall(Point p) {
   balls.erase(balls.begin() + index);
   settleBuildings(true);
   return true;
-}
-
-void World::advanceFlyingBalls(float dt) {
-  if (flying.empty())
-    return;
-  // Keep the distance per substep below the smallest supported ball diameter,
-  // even when a power-saving frame covers 100 ms.
-  const int steps = std::max(1, int(std::ceil(dt * 300.f)));
-  const float h = dt / steps;
-  for (int step = 0; step < steps && !flying.empty(); ++step) {
-    for (size_t i = 0; i < flying.size();) {
-      auto &b = flying[i];
-      Point old = b.center;
-      b.velocity.y = std::min(850.f, b.velocity.y + 570.f * h);
-      b.center.x += b.velocity.x * h;
-      b.center.y += b.velocity.y * h;
-      if (b.center.x < b.radius || b.center.x > width - b.radius) {
-        bool left = b.center.x < b.radius;
-        b.center.x = left ? b.radius : width - b.radius;
-        b.velocity.x = (left ? 1.f : -1.f) * std::abs(b.velocity.x) * .46f;
-      }
-      const Surface *landing = nullptr;
-      float first = height + 1;
-      for (auto &s : surfaces) {
-        if (!s.exposed(b.center.x))
-          continue;
-        float top = s.frame.y - s.height(b.center.x);
-        if (b.velocity.y >= 0 && old.y + b.radius <= top + 1 &&
-            b.center.y + b.radius >= top && top < first) {
-          first = top;
-          landing = &s;
-        }
-      }
-      if (landing)
-        b.center.y = first - b.radius;
-      for (auto &fixed : balls) {
-        auto s = std::find_if(surfaces.begin(), surfaces.end(),
-                              [&](const Surface &s) {
-                                return s.id == fixed.shelf &&
-                                       s.exposed(s.frame.x + fixed.local.x);
-                              });
-        if (s == surfaces.end())
-          continue;
-        Point c = fixed.center(*s);
-        float dx = b.center.x - c.x, dy = b.center.y - c.y,
-              reach = b.radius + fixed.radius;
-        float d = std::hypot(dx, dy);
-        if (d >= reach)
-          continue;
-        Point normal = d > .001f ? Point{dx / d, dy / d} : Point{0, -1};
-        b.center = {c.x + normal.x * reach, c.y + normal.y * reach};
-        float approach = b.velocity.x * normal.x + b.velocity.y * normal.y;
-        if (normal.y < -.50f && b.velocity.y >= 0 && approach <= 0) {
-          landing = &*s;
-          break;
-        }
-        if (approach < 0) {
-          b.velocity.x -= 1.4f * approach * normal.x;
-          b.velocity.y -= 1.4f * approach * normal.y;
-        }
-      }
-      if (landing && landing->exposed(b.center.x)) {
-        restBall(*landing, b.center.x, b.radius);
-        flying.erase(flying.begin() + i);
-      } else if (b.center.y > height + b.radius) {
-        flying.erase(flying.begin() + i);
-      } else
-        ++i;
-    }
-    for (size_t i = 0; i < flying.size(); ++i)
-      for (size_t j = i + 1; j < flying.size(); ++j) {
-        auto &a = flying[i], &b = flying[j];
-        float dx = b.center.x - a.center.x, dy = b.center.y - a.center.y;
-        float d = std::hypot(dx, dy), overlap = a.radius + b.radius - d;
-        if (overlap <= 0)
-          continue;
-        Point n = d > .001f ? Point{dx / d, dy / d} : Point{1, 0};
-        a.center.x -= n.x * overlap * .5f;
-        a.center.y -= n.y * overlap * .5f;
-        b.center.x += n.x * overlap * .5f;
-        b.center.y += n.y * overlap * .5f;
-        float closing = (a.velocity.x - b.velocity.x) * n.x +
-                        (a.velocity.y - b.velocity.y) * n.y;
-        if (closing <= 0)
-          continue;
-        float impulse = .7f * closing;
-        a.velocity.x -= impulse * n.x;
-        a.velocity.y -= impulse * n.y;
-        b.velocity.x += impulse * n.x;
-        b.velocity.y += impulse * n.y;
-      }
-  }
 }
 } // namespace snow

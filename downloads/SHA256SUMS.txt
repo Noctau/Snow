@@ -1,2 +1,2 @@
-6ecde861483e582915b72a855526bce6628dd60e7b4b3bbff7d85c54fb2a8b78  Snow-macOS.dmg
-aba4a5fa9403afec0435eb64b48f487fd1fe82192d9eb4f84a5eeafef731d9b7  Snow-Windows-Setup.exe
+6ce2f3a9831a468ae8213f1ab1740226dce0b7a6c8c356bb9cb619a47d2d48ed  Snow-macOS.dmg
+748596454416c61f741c0752498ae8aa6409647d8b825a67bc7619fcf555cb62  Snow-Windows-Setup.exe

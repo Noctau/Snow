@@ -17,8 +17,90 @@ class DibPainter : public Painter {
   struct CachedTile {
     int w = 0, h = 0;
     std::vector<uint32_t> pixels;
+    std::vector<std::pair<int, int>> rowBounds;
   };
   std::array<CachedTile, illustrationCount> cachedTiles;
+  using Interval = std::pair<int, int>;
+  std::vector<Interval> hidden, visible;
+  static int pixelEdge(float value) { return int(std::ceil(value - .5f)); }
+
+  // Window coverage stays the same until the next horizontal window edge.
+  int visibleSpans(int left, int right, int y, int bottom) {
+    hidden.clear();
+    visible.clear();
+    int next = bottom;
+    if (occluders) {
+      for (auto r : *occluders) {
+        int a = std::max(left, pixelEdge(r.x * scale));
+        int b = std::min(right, pixelEdge((r.x + r.w) * scale));
+        if (b <= a)
+          continue;
+        int top = pixelEdge(r.y * scale), end = pixelEdge((r.y + r.h) * scale);
+        if (y < top)
+          next = std::min(next, top);
+        else if (y < end) {
+          hidden.emplace_back(a, b);
+          next = std::min(next, end);
+        }
+      }
+    }
+    std::sort(hidden.begin(), hidden.end());
+    for (auto [a, b] : hidden) {
+      if (left < a)
+        visible.emplace_back(left, a);
+      left = std::max(left, b);
+    }
+    if (left < right)
+      visible.emplace_back(left, right);
+    return next;
+  }
+  static uint32_t over(uint32_t src, uint32_t dst) {
+    unsigned remainder = 255 - (src >> 24);
+    if (!remainder)
+      return src;
+    auto channel = [&](int shift) {
+      return ((src >> shift) & 255) +
+             (((dst >> shift) & 255) * remainder + 127) / 255;
+    };
+    return channel(24) << 24 | channel(16) << 16 | channel(8) << 8 | channel(0);
+  }
+  void compositeTile(const CachedTile &tile, Rect r, bool mirror) {
+    const int origin = pixelEdge(r.x * scale), top = pixelEdge(r.y * scale);
+    int left = std::max(0, origin),
+        right = std::min(width, pixelEdge((r.x + r.w) * scale));
+    int first = std::max(0, top),
+        bottom = std::min(height, pixelEdge((r.y + r.h) * scale));
+    if (right <= left || bottom <= first)
+      return;
+    int next = first;
+    for (int y = first; y < bottom; ++y) {
+      if (y == next)
+        next = visibleSpans(left, right, y, bottom);
+      int sy = std::min(y - top, tile.h - 1);
+      const auto &bounds = tile.rowBounds[sy];
+      int begin = mirror ? tile.w - bounds.second : bounds.first;
+      int end = mirror ? tile.w - bounds.first : bounds.second;
+      // Rounded destination edges can include one extra pixel. Extend the
+      // last texel to that edge so neighbouring strips meet at fractional DPI.
+      if (end == tile.w)
+        ++end;
+      const uint32_t *row = tile.pixels.data() + size_t(sy) * tile.w;
+      auto *dst = pixels + size_t(y) * width;
+      for (auto [a, b] : visible) {
+        a = std::max(a, origin + begin);
+        b = std::min(b, origin + end);
+        if (a >= b)
+          continue;
+        mark(a, y, b);
+        for (int x = a; x < b; ++x) {
+          int sx = std::min(x - origin, tile.w - 1);
+          uint32_t src = row[mirror ? tile.w - 1 - sx : sx];
+          if (src)
+            dst[x] = over(src, dst[x]);
+        }
+      }
+    }
+  }
   static uint32_t mixPixel(uint32_t a, uint32_t b, float weight) {
     auto channel = [&](int shift) {
       float first = float((a >> shift) & 255);
@@ -72,7 +154,7 @@ class DibPainter : public Painter {
 protected:
   // The sheet is immutable. Filter each pose once at the monitor's actual DPI.
   // Subsequent frames composite the cached premultiplied pixels at native size.
-  void drawTile(int index, Rect r, const uint32_t *sheet) {
+  void drawTile(int index, Rect r, const uint32_t *sheet, bool mirror) {
     int w = int(std::round(r.w * scale)), h = int(std::round(r.h * scale));
     if (w <= 0 || h <= 0)
       return;
@@ -90,24 +172,31 @@ protected:
           stride = sheetWidth * artScale;
       const uint32_t *src = sheet + t.y * artScale * stride + t.x * artScale;
       tile.pixels.resize(size_t(w) * h);
+      tile.rowBounds.resize(h);
       for (int y = 0; y < h; ++y) {
         float sy = std::clamp((y + .5f) * sh / h - .5f, 0.f, float(sh - 1));
         int iy = int(sy);
         auto upper = src + iy * stride;
         auto lower = src + std::min(iy + 1, sh - 1) * stride;
+        int first = w, last = 0;
         for (int x = 0; x < w; ++x) {
           float sx = std::clamp((x + .5f) * sw / w - .5f, 0.f, float(sw - 1));
           int ix = int(sx), next = std::min(ix + 1, sw - 1);
           auto top = mixPixel(upper[ix], upper[next], sx - ix);
           auto bottom = mixPixel(lower[ix], lower[next], sx - ix);
-          tile.pixels[size_t(y) * w + x] = mixPixel(top, bottom, sy - iy);
+          auto color = mixPixel(top, bottom, sy - iy);
+          tile.pixels[size_t(y) * w + x] = color;
+          if (color) {
+            first = std::min(first, x);
+            last = x + 1;
+          }
         }
+        tile.rowBounds[y] = {first, last};
       }
       tile.w = w;
       tile.h = h;
     }
-    image(r, reinterpret_cast<const uint8_t *>(tile.pixels.data()), w, h,
-          w * 4);
+    compositeTile(tile, r, mirror);
   }
   // The source is premultiplied BGRA, with stride in bytes.
   void image(Rect r, const uint8_t *source, int w, int h, int stride) {
