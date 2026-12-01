@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -72,12 +73,20 @@ struct SnowLayerShape {
   Point center;
   float radius;
 };
+enum class SnowmanPart { None, Base, Body, Head };
 struct Ball {
   uint64_t shelf;
-  float localX, radius;
-  int stack;
-  bool decoratedBody = false;
-  std::array<SnowLayerShape, 3> shape(const Surface &surface) const;
+  Point local;
+  float radius;
+  SnowmanPart part = SnowmanPart::None;
+  int figure = -1;
+  Point center(const Surface &s) const {
+    return {s.frame.x + local.x, s.frame.y + local.y};
+  }
+};
+struct FlyingBall {
+  Point center, velocity;
+  float radius;
 };
 enum class FragmentKind { Powder, Crust, Carrot, Scarf };
 struct Fragment {
@@ -97,7 +106,17 @@ class World {
   void scatter(const SnowLayerShape &layer, Point impulse, bool head);
   void advanceFragments(float dt);
   void spawn(bool fill = false);
-  void depositBall(Point p);
+  bool throwArmed = false, pickupReady = false, awaitingCarryMove = false;
+  float nextSettlement = 0;
+  static constexpr size_t ballLimit = 144;
+  void recognizeSnowmen();
+  void settleBuildings(bool changed);
+  float restingY(const Surface &s, float localX, float radius,
+                 size_t before) const;
+  void restBall(const Surface &s, float x, float radius);
+  int ballAt(Point p) const;
+  bool pickUpBall(Point p);
+  void advanceFlyingBalls(float dt);
   void brush(Point p, float dt, int tool);
 
 public:
@@ -106,12 +125,20 @@ public:
   std::vector<Surface> surfaces;
   std::vector<Rect> occluders;
   std::vector<Ball> balls;
+  std::vector<FlyingBall> flying;
   std::vector<Fragment> fragments;
   World(float w, float h, uint32_t seed = 1);
   bool layout(const std::vector<Window> &frontToBack, float ground);
   void step(float dt, Point cursor, const Settings &settings,
             bool economical = false, bool draggingWindow = false);
-  void interruptBrush() { brushStrokeStarted = false; }
+  void interruptBrush() {
+    brushStrokeStarted = false;
+    throwArmed = false;
+    pickupReady = false;
+    stillTime = 0;
+  }
+  std::optional<Ball> placement(Point p, float radius) const;
+  bool placeBall(Point p, float radius);
   void clear();
   void plow();
   void snowman();

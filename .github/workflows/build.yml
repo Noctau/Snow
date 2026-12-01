@@ -16,7 +16,7 @@ jobs:
       - name: Test snow simulation
         run: |
           mkdir -p build
-          clang++ -std=c++17 -fsanitize=address,undefined tests/world.cpp src/world.cpp -o build/tests
+          clang++ -std=c++17 -fsanitize=address,undefined tests/world.cpp src/world.cpp src/snowballs.cpp -o build/tests
           build/tests
       - name: Package universal app
         run: scripts/macos.sh
@@ -37,7 +37,7 @@ jobs:
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           ./scripts/windows.ps1
-          cl.exe /nologo /std:c++17 /EHsc /utf-8 /Febuild/tests.exe tests/world.cpp src/world.cpp
+          cl.exe /nologo /std:c++17 /EHsc /utf-8 /Febuild/tests.exe tests/world.cpp src/world.cpp src/snowballs.cpp
           if ($LASTEXITCODE) { throw 'Test compilation failed' }
           ./build/tests.exe
           if ($LASTEXITCODE) { throw 'Simulation failed' }

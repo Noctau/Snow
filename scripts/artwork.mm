@@ -129,7 +129,8 @@ int main() {
       w.layout({{2, {249, 175, 218, 122}}, {1, {48, 76, 290, 208}}}, 398);
       for (int i = 0; i < 1750; ++i)
         w.step(1.f / 30, {-1, -1}, s);
-      w.balls.push_back({2, 149, 10, 3});
+      for (float r : {10.f, 7.9f, 6.3f})
+        w.placeBall({398, 170}, r);
       w.plowX = 124;
       paint(p, w, s);
     });

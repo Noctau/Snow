@@ -31,7 +31,7 @@ scripts/test-macos-package.sh
 
 ```sh
 mkdir -p build
-c++ -std=c++17 -fsanitize=address,undefined src/world.cpp tests/world.cpp -o build/tests
+c++ -std=c++17 -fsanitize=address,undefined src/world.cpp src/snowballs.cpp tests/world.cpp -o build/tests
 build/tests
 ```
 

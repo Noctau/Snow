@@ -118,25 +118,25 @@ void scene(Painter &p, const World &w, int mode) {
   pine(p, x + 199, y - 2, 58, true);
   p.endScenery();
 }
-void ball(Painter &p, const Ball &ball, const Surface &surface) {
-  auto layers = ball.shape(surface);
-  for (int i = 0; i < ball.stack; ++i) {
-    auto [center, r] = layers[i];
-    auto [x, y] = center;
-    disc(p, x, y, r, ice);
-    disc(p, x - r * .07f, y - r * .12f, r * .88f, snowcap);
-    if ((ball.stack == 3 || ball.decoratedBody) && i == 1) {
-      disc(p, x, y - 2, 1.3f, ink);
-      disc(p, x, y + 3, 1.3f, ink);
-      p.line({x - r * .79f, y}, {x - r - 6, y - 5}, 1.7f, 0x735447ff);
-      p.line({x + r * .79f, y}, {x + r + 6, y - 5}, 1.7f, 0x735447ff);
-    }
-    if (i == 2) {
-      disc(p, x - 2, y - 1, 1, ink);
-      disc(p, x + 2, y - 1, 1, ink);
-      p.shape({{x + 1, y}, {x + 7, y + 1}, {x + 1, y + 2}}, 0xe67f36ff);
-      p.line({x - r, y + r * .7f}, {x + r, y + r * .7f}, 2.4f, 0xc45444ff);
-    }
+void ball(Painter &p, Point center, float r,
+          SnowmanPart part = SnowmanPart::None) {
+  auto [x, y] = center;
+  disc(p, x, y, r, ice);
+  disc(p, x - r * .07f, y - r * .12f, r * .88f, snowcap);
+  if (part == SnowmanPart::Body) {
+    disc(p, x, y - 2, 1.3f, ink);
+    disc(p, x, y + 3, 1.3f, ink);
+    p.line({x - r * .79f, y}, {x - r - 6, y - 5}, 1.7f, 0x735447ff);
+    p.line({x + r * .79f, y}, {x + r + 6, y - 5}, 1.7f, 0x735447ff);
+  }
+  if (part == SnowmanPart::Head) {
+    disc(p, x - .29f * r, y - .14f * r, .15f * r, ink);
+    disc(p, x + .29f * r, y - .14f * r, .15f * r, ink);
+    p.shape({{x + .14f * r, y},
+             {x + r, y + .14f * r},
+             {x + .14f * r, y + .29f * r}},
+            0xe67f36ff);
+    p.line({x - r, y + r * .7f}, {x + r, y + r * .7f}, .35f * r, 0xc45444ff);
   }
 }
 void fragment(Painter &p, const Fragment &f) {
@@ -271,8 +271,19 @@ void paint(Painter &p, const World &w, const Settings &settings) {
     }
   for (auto &b : w.balls)
     for (auto &s : w.surfaces)
-      if (s.id == b.shelf && s.exposed(s.frame.x + b.localX))
-        ball(p, b, s);
+      if (s.id == b.shelf && s.exposed(s.frame.x + b.local.x))
+        ball(p, b.center(s), b.radius, b.part);
+  for (const auto &b : w.flying) {
+    float speed = std::hypot(b.velocity.x, b.velocity.y);
+    if (speed > 120) {
+      float trail = std::min(.035f, 3 * b.radius / speed);
+      for (float k : {.6f, 1.f})
+        disc(p, b.center.x - b.velocity.x * trail * k,
+             b.center.y - b.velocity.y * trail * k,
+             b.radius * (.32f - .16f * k), 0xe2f3ff78);
+    }
+    ball(p, b.center, b.radius);
+  }
   for (const auto &f : w.fragments)
     fragment(p, f);
   if (w.plowX >= -100)
@@ -290,7 +301,26 @@ void paint(Painter &p, const World &w, const Settings &settings) {
     } else
       disc(p, f.x, f.y, r, c);
   }
-  if (w.heldBall())
-    disc(p, w.pointer().x, w.pointer().y, w.heldBall(), snowcap);
+  if (w.heldBall()) {
+    if (auto target = w.placement(w.pointer(), w.heldBall())) {
+      for (const auto &surface : w.surfaces)
+        if (surface.id == target->shelf) {
+          auto center = target->center(surface);
+          if (std::hypot(w.pointer().x - center.x, w.pointer().y - center.y) <
+              w.heldBall() * 1.5f)
+            break;
+          for (int i = 0; i < 12; ++i) {
+            float a = i * .523599f, b = a + .31f;
+            p.line({center.x + target->radius * std::cos(a),
+                    center.y + target->radius * std::sin(a)},
+                   {center.x + target->radius * std::cos(b),
+                    center.y + target->radius * std::sin(b)},
+                   1.f, 0xd3edffa8);
+          }
+          break;
+        }
+    }
+    ball(p, w.pointer(), w.heldBall());
+  }
 }
 } // namespace snow

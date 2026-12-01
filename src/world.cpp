@@ -25,18 +25,6 @@ float Surface::height(float x) const {
   float end = std::min(x - frame.x, frame.x + frame.w - x);
   return id == floorId ? d : d * std::clamp(end / 9.f, 0.f, 1.f);
 }
-std::array<SnowLayerShape, 3> Ball::shape(const Surface &surface) const {
-  std::array<SnowLayerShape, 3> layers;
-  const float x = surface.frame.x + localX;
-  float bottom = surface.frame.y - surface.height(x);
-  float r = radius;
-  for (auto &layer : layers) {
-    layer = {{x, bottom - r}, r};
-    bottom = layer.center.y - r * .77f;
-    r *= .79f;
-  }
-  return layers;
-}
 bool Settings::change(int c) {
   if (c >= Weather && c <= Weather + 2)
     weather = c - Weather;
@@ -147,16 +135,18 @@ bool World::layout(const std::vector<Window> &windows, float ground) {
                      [&](auto &b) {
                        return std::none_of(
                            surfaces.begin(), surfaces.end(), [&](auto &s) {
-                             return s.id == b.shelf && b.localX < s.frame.w;
+                             return s.id == b.shelf && b.local.x < s.frame.w;
                            });
                      }),
       balls.end());
+  settleBuildings(true);
   return true;
 }
 void World::clear() {
   for (auto &s : surfaces)
     std::fill(s.depth.begin(), s.depth.end(), 0);
   balls.clear();
+  flying.clear();
   fragments.clear();
   interruptBrush();
   carried = 0;
@@ -166,36 +156,6 @@ void World::clear() {
 void World::plow() {
   if (plowX < -100)
     plowX = -50;
-}
-void World::snowman() {
-  if (balls.size() >= 48)
-    balls.erase(balls.begin());
-  balls.push_back(
-      {floorId, std::clamp(width * (.2f + .6f * random()), 0.f, width), 11, 3});
-}
-void World::depositBall(Point p) {
-  if (carried < 3) {
-    carried = 0;
-    return;
-  }
-  Surface *best = nullptr;
-  for (auto &s : surfaces)
-    if (s.exposed(p.x) && s.frame.y >= p.y - 18 &&
-        (!best || s.frame.y < best->frame.y))
-      best = &s;
-  if (best) {
-    for (auto &b : balls)
-      if (b.shelf == best->id && b.stack < 3 &&
-          std::abs(best->frame.x + b.localX - p.x) < b.radius + 9) {
-        ++b.stack;
-        carried = 0;
-        return;
-      }
-    if (balls.size() >= 48)
-      balls.erase(balls.begin());
-    balls.push_back({best->id, p.x - best->frame.x, carried, 1});
-  }
-  carried = 0;
 }
 void World::scatter(const SnowLayerShape &layer, Point impulse, bool head) {
   // Coarse crust keeps the gesture's momentum; fine powder hangs in the air.
@@ -247,34 +207,42 @@ void World::sweepBalls(Point end, float dt) {
   float length = std::hypot(delta.x, delta.y);
   float speed = std::clamp(length / dt * .20f, 20.f, 170.f);
   Point impulse{speed * delta.x / length, speed * delta.y / length};
-  for (auto &b : balls) {
+  std::vector<bool> broken(balls.size());
+  for (size_t i = 0; i < balls.size(); ++i) {
+    const auto &b = balls[i];
     auto surface =
         std::find_if(surfaces.begin(), surfaces.end(), [&](const Surface &s) {
-          return s.id == b.shelf && s.exposed(s.frame.x + b.localX);
+          return s.id == b.shelf && s.exposed(s.frame.x + b.local.x);
         });
     if (surface == surfaces.end())
       continue;
-    auto layers = b.shape(*surface);
-    for (int i = 0; i < b.stack; ++i) {
-      // Sweep the whole segment so a fast flick cannot skip a small head.
-      Point offset{layers[i].center.x - lastMouse.x,
-                   layers[i].center.y - lastMouse.y};
-      float t = std::clamp((offset.x * delta.x + offset.y * delta.y) /
-                               (length * length),
-                           0.f, 1.f);
-      if (std::hypot(offset.x - t * delta.x, offset.y - t * delta.y) >
-          layers[i].radius + 2.5f)
-        continue;
-      b.decoratedBody = i == 2;
-      for (int j = i; j < b.stack; ++j)
-        scatter(layers[j], impulse, j == 2);
-      b.stack = i;
-      break;
-    }
+    auto center = b.center(*surface);
+    Point offset{center.x - lastMouse.x, center.y - lastMouse.y};
+    float t = std::clamp((offset.x * delta.x + offset.y * delta.y) /
+                             (length * length),
+                         0.f, 1.f);
+    if (std::hypot(offset.x - t * delta.x, offset.y - t * delta.y) >
+        b.radius + 2.5f)
+      continue;
+    broken[i] = true;
+    if (b.figure >= 0)
+      for (size_t j = 0; j < balls.size(); ++j)
+        if (balls[j].figure == b.figure && balls[j].local.y < b.local.y)
+          broken[j] = true;
   }
-  balls.erase(std::remove_if(balls.begin(), balls.end(),
-                             [](const Ball &b) { return b.stack == 0; }),
-              balls.end());
+  bool changed = false;
+  for (size_t i = balls.size(); i-- > 0;) {
+    if (!broken[i])
+      continue;
+    const auto &b = balls[i];
+    auto s = std::find_if(surfaces.begin(), surfaces.end(),
+                          [&](const Surface &s) { return s.id == b.shelf; });
+    scatter({b.center(*s), b.radius}, impulse, b.part == SnowmanPart::Head);
+    balls.erase(balls.begin() + i);
+    changed = true;
+  }
+  if (changed)
+    settleBuildings(true);
 }
 
 void World::advanceFragments(float dt) {
@@ -335,33 +303,72 @@ void World::advanceFragments(float dt) {
 void World::brush(Point p, float dt, int tool) {
   float dx = p.x - lastMouse.x, dy = p.y - lastMouse.y;
   bool inside = p.x >= 0 && p.y >= 0 && p.x < width && p.y <= height;
-  bool moved = inside && std::hypot(dx, dy) > .6f;
-  if (tool != 2 || !inside)
+  float travel = std::hypot(dx, dy);
+  bool moved = inside && travel > .6f;
+  // Arm only once the collected ball has left the snow. Rolling fast along a
+  // ledge is still rolling; a subsequent flick launches from the last position.
+  if (tool == 2 && carried >= 3 && throwArmed &&
+      travel > std::max(8.f, 760.f * dt) &&
+      balls.size() + flying.size() < ballLimit) {
+    float scale = std::min(.72f / dt, 850.f / travel);
+    flying.push_back({lastMouse, {dx * scale, dy * scale}, carried});
     carried = 0;
+    stillTime = 0;
+    throwArmed = pickupReady = false;
+    lastMouse = p;
+    brushStrokeStarted = false;
+    return;
+  }
+  if (tool != 2 || !inside) {
+    carried = 0;
+    throwArmed = pickupReady = false;
+  }
   if (moved && tool) {
     stillTime = 0;
     if (tool == 1 && brushStrokeStarted && !balls.empty())
       sweepBalls(p, dt);
+    awaitingCarryMove = false;
+    bool gathering = false;
+    bool overBall = tool == 2 && !carried && ballAt(p) >= 0;
     for (auto &s : surfaces) {
-      if (p.y < s.frame.y - 45 || p.y > s.frame.y + 12 || !s.exposed(p.x))
+      if (overBall || p.y < s.frame.y - 45 || p.y > s.frame.y + 12 ||
+          !s.exposed(p.x))
+        continue;
+      if (tool == 2 &&
+          (p.y < s.frame.y - s.height(p.x) - 4 || p.y > s.frame.y + 6))
         continue;
       int idx = indexAt(s, p.x);
       for (int j = std::max(0, idx - 3);
            j <= std::min(int(s.depth.size()) - 1, idx + 3); ++j) {
         float take = std::min(s.depth[j], (4 - std::abs(idx - j)) * 1.3f);
         s.depth[j] -= take;
-        if (tool == 2 && take > 0)
+        if (tool == 2 && take > 0 && balls.size() + flying.size() < ballLimit) {
           carried = std::min(17.f, std::max(3.f, carried) + take * .22f);
+          gathering = true;
+        }
       }
     }
+    throwArmed = tool == 2 && carried >= 3 && !gathering;
+    pickupReady = tool == 2 && !carried;
     if (tool == 1)
       for (auto &f : flakes)
         if (std::hypot(f.x - p.x, f.y - p.y) < 38)
           f.side = std::clamp(dx * 7 + (f.x < p.x ? -38 : 38), -200.f, 200.f);
   } else {
     stillTime += dt;
-    if (tool == 2 && carried && (stillTime > .32f || !inside))
-      depositBall(lastMouse);
+    if (tool == 2 && inside && stillTime > .32f && !awaitingCarryMove) {
+      if (carried) {
+        if (placeBall(p, carried)) {
+          carried = 0;
+          throwArmed = pickupReady = false;
+        }
+      } else if (pickupReady && pickUpBall(p)) {
+        stillTime = 0;
+        pickupReady = false;
+        throwArmed = true;
+        awaitingCarryMove = true;
+      }
+    }
   }
   lastMouse = p;
   brushStrokeStarted = tool == 1 && inside;
@@ -383,6 +390,11 @@ void World::step(float dt, Point cursor, const Settings &cfg, bool economical,
   } else {
     brush(cursor, dt, cfg.tool);
   }
+  if (!balls.empty() && time >= nextSettlement) {
+    settleBuildings(false);
+    nextSettlement = time + .15f;
+  }
+  advanceFlyingBalls(dt);
   const float rate[] = {8, 22, 57};
   emission += dt * rate[cfg.weather] * std::clamp(width / 1200.f, .45f, 2.4f) *
               (economical ? .52f : 1.f);
@@ -439,12 +451,15 @@ void World::step(float dt, Point cursor, const Settings &cfg, bool economical,
     for (size_t i = 0; i < ground.depth.size(); ++i)
       if (i * bin < plowX + 25 && i * bin > plowX - 25)
         ground.depth[i] = 0;
+    size_t oldCount = balls.size();
     balls.erase(std::remove_if(balls.begin(), balls.end(),
                                [&](auto &b) {
                                  return b.shelf == floorId &&
-                                        std::abs(b.localX - plowX) < 24;
+                                        std::abs(b.local.x - plowX) < 24;
                                }),
                 balls.end());
+    if (oldCount != balls.size())
+      settleBuildings(true);
     if (plowX > width + 65) {
       plowX = -1000;
       plowTimer = 0;
