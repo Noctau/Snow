@@ -25,6 +25,18 @@ float Surface::height(float x) const {
   float end = std::min(x - frame.x, frame.x + frame.w - x);
   return id == floorId ? d : d * std::clamp(end / 9.f, 0.f, 1.f);
 }
+std::array<SnowLayerShape, 3> Ball::shape(const Surface &surface) const {
+  std::array<SnowLayerShape, 3> layers;
+  const float x = surface.frame.x + localX;
+  float bottom = surface.frame.y - surface.height(x);
+  float r = radius;
+  for (auto &layer : layers) {
+    layer = {{x, bottom - r}, r};
+    bottom = layer.center.y - r * .77f;
+    r *= .79f;
+  }
+  return layers;
+}
 bool Settings::change(int c) {
   if (c >= Weather && c <= Weather + 2)
     weather = c - Weather;
@@ -145,6 +157,8 @@ void World::clear() {
   for (auto &s : surfaces)
     std::fill(s.depth.begin(), s.depth.end(), 0);
   balls.clear();
+  fragments.clear();
+  interruptBrush();
   carried = 0;
   plowX = -1000;
   plowTimer = 0;
@@ -183,6 +197,141 @@ void World::depositBall(Point p) {
   }
   carried = 0;
 }
+void World::scatter(const SnowLayerShape &layer, Point impulse, bool head) {
+  // Coarse crust keeps the gesture's momentum; fine powder hangs in the air.
+  constexpr size_t limit = 320;
+  const int count = 10 + int(layer.radius * .7f);
+  const size_t needed = count + (head ? 2 : 0);
+  if (fragments.size() + needed > limit)
+    fragments.erase(fragments.begin(),
+                    fragments.begin() + (fragments.size() + needed - limit));
+  for (int i = 0; i < count; ++i) {
+    const bool crust = i % 3 == 0;
+    float angle = random() * 6.283185f;
+    float distance = std::sqrt(random()) * layer.radius * .85f;
+    Point direction{std::cos(angle), std::sin(angle)};
+    Point position{layer.center.x + direction.x * distance,
+                   layer.center.y + direction.y * distance};
+    float spread = 12 + random() * 44;
+    float push = .3f + random() * .75f;
+    Point velocity{impulse.x * push + direction.x * spread,
+                   impulse.y * push + direction.y * spread - 34 -
+                       random() * 38};
+    float size =
+        crust ? layer.radius * (.2f + random() * .18f) : .6f + random() * 1.15f;
+    fragments.push_back({crust ? FragmentKind::Crust : FragmentKind::Powder,
+                         position, velocity, size, angle, random() * 12 - 6,
+                         crust ? 1.6f : .32f + random() * .32f});
+  }
+  if (head) {
+    auto c = layer.center;
+    fragments.push_back({FragmentKind::Carrot,
+                         {c.x + 3, c.y + 1},
+                         {impulse.x * .74f + 12, impulse.y * .4f - 66},
+                         4,
+                         0,
+                         9,
+                         1.35f});
+    fragments.push_back({FragmentKind::Scarf,
+                         {c.x, c.y + layer.radius * .7f},
+                         {impulse.x * .52f - 8, impulse.y * .32f - 40},
+                         layer.radius,
+                         0,
+                         -6,
+                         1.05f});
+  }
+}
+
+void World::sweepBalls(Point end, float dt) {
+  Point delta{end.x - lastMouse.x, end.y - lastMouse.y};
+  float length = std::hypot(delta.x, delta.y);
+  float speed = std::clamp(length / dt * .20f, 20.f, 170.f);
+  Point impulse{speed * delta.x / length, speed * delta.y / length};
+  for (auto &b : balls) {
+    auto surface =
+        std::find_if(surfaces.begin(), surfaces.end(), [&](const Surface &s) {
+          return s.id == b.shelf && s.exposed(s.frame.x + b.localX);
+        });
+    if (surface == surfaces.end())
+      continue;
+    auto layers = b.shape(*surface);
+    for (int i = 0; i < b.stack; ++i) {
+      // Sweep the whole segment so a fast flick cannot skip a small head.
+      Point offset{layers[i].center.x - lastMouse.x,
+                   layers[i].center.y - lastMouse.y};
+      float t = std::clamp((offset.x * delta.x + offset.y * delta.y) /
+                               (length * length),
+                           0.f, 1.f);
+      if (std::hypot(offset.x - t * delta.x, offset.y - t * delta.y) >
+          layers[i].radius + 2.5f)
+        continue;
+      b.decoratedBody = i == 2;
+      for (int j = i; j < b.stack; ++j)
+        scatter(layers[j], impulse, j == 2);
+      b.stack = i;
+      break;
+    }
+  }
+  balls.erase(std::remove_if(balls.begin(), balls.end(),
+                             [](const Ball &b) { return b.stack == 0; }),
+              balls.end());
+}
+
+void World::advanceFragments(float dt) {
+  for (auto &f : fragments) {
+    f.life -= dt;
+    auto old = f.position;
+    bool powder = f.kind == FragmentKind::Powder;
+    float drag = powder ? 3.1f : .75f;
+    f.velocity.x *= std::exp(-drag * dt);
+    f.velocity.y += (powder ? 88.f : 295.f) * dt;
+    f.position.x += f.velocity.x * dt;
+    f.position.y += f.velocity.y * dt;
+    f.angle += f.spin * dt;
+    if (powder || f.velocity.y <= 0 || f.life <= 0)
+      continue;
+    Surface *hit = nullptr;
+    float first = height + 1;
+    for (auto &s : surfaces) {
+      if (!s.exposed(f.position.x))
+        continue;
+      float top = s.frame.y - s.height(f.position.x);
+      if (old.y + f.radius <= top + 1 && f.position.y + f.radius >= top &&
+          top < first) {
+        hit = &s;
+        first = top;
+      }
+    }
+    if (!hit)
+      continue;
+    if (f.kind == FragmentKind::Crust) {
+      int index = indexAt(*hit, f.position.x);
+      for (int j = std::max(0, index - 1);
+           j <= std::min(int(hit->depth.size()) - 1, index + 1); ++j) {
+        auto &depth = hit->depth[j];
+        depth += std::clamp(
+            (2 - std::abs(index - j)) * f.radius * .22f, 0.f,
+            std::max(0.f, (hit->id == floorId ? 24.f : 15.f) - depth));
+      }
+      f.life = 0;
+    } else {
+      f.position.y = first - f.radius;
+      if (f.bounced) {
+        f.life = 0;
+        continue;
+      }
+      f.bounced = true;
+      f.velocity.y = -f.velocity.y * .28f;
+      f.velocity.x *= .55f;
+      f.spin *= .5f;
+      f.life = std::min(f.life, .24f);
+    }
+  }
+  fragments.erase(std::remove_if(fragments.begin(), fragments.end(),
+                                 [](const Fragment &f) { return f.life <= 0; }),
+                  fragments.end());
+}
+
 void World::brush(Point p, float dt, int tool) {
   float dx = p.x - lastMouse.x, dy = p.y - lastMouse.y;
   bool inside = p.x >= 0 && p.y >= 0 && p.x < width && p.y <= height;
@@ -191,6 +340,8 @@ void World::brush(Point p, float dt, int tool) {
     carried = 0;
   if (moved && tool) {
     stillTime = 0;
+    if (tool == 1 && brushStrokeStarted && !balls.empty())
+      sweepBalls(p, dt);
     for (auto &s : surfaces) {
       if (p.y < s.frame.y - 45 || p.y > s.frame.y + 12 || !s.exposed(p.x))
         continue;
@@ -213,14 +364,19 @@ void World::brush(Point p, float dt, int tool) {
       depositBall(lastMouse);
   }
   lastMouse = p;
+  brushStrokeStarted = tool == 1 && inside;
 }
 void World::step(float dt, Point cursor, const Settings &cfg, bool economical,
                  bool draggingWindow) {
-  if (cfg.paused || !(dt > 0))
+  if (cfg.paused || !(dt > 0)) {
+    interruptBrush();
     return;
+  }
   dt = std::min(dt, .1f);
   time += dt;
+  advanceFragments(dt);
   if (draggingWindow) {
+    interruptBrush();
     // Grabbing a snowy title bar carries the snow along with the window.
     lastMouse = cursor;
     stillTime = 0;

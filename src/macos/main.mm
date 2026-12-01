@@ -303,6 +303,8 @@ static void toggleLogin() {
 }
 - (void)schedule {
   previous = 0;
+  for (SnowLayer *l in layers)
+    l.snowView->world->interruptBrush();
   tracking.invalidate();
   if (cfg.paused || sleeping || sessionInactive) {
     [timer invalidate];
@@ -372,6 +374,7 @@ static void toggleLogin() {
   previous = now;
   for (SnowLayer *l in layers) {
     if (cfg.fullscreen && l.full) {
+      l.snowView->world->interruptBrush();
       if (l.visible)
         [l orderOut:nil];
       continue;

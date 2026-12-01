@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <random>
@@ -67,17 +68,34 @@ struct Settings {
 struct Flake {
   float x, y, depth, phase, side = 0;
 };
+struct SnowLayerShape {
+  Point center;
+  float radius;
+};
 struct Ball {
   uint64_t shelf;
   float localX, radius;
   int stack;
+  bool decoratedBody = false;
+  std::array<SnowLayerShape, 3> shape(const Surface &surface) const;
+};
+enum class FragmentKind { Powder, Crust, Carrot, Scarf };
+struct Fragment {
+  FragmentKind kind;
+  Point position, velocity;
+  float radius, angle, spin, life;
+  bool bounced = false;
 };
 class World {
   std::vector<Window> previousWindows;
   std::mt19937 rng;
   float emission = 0, stillTime = 0, carried = 0, plowTimer = 0;
   Point lastMouse{-10000, -10000};
+  bool brushStrokeStarted = false;
   float random();
+  void sweepBalls(Point destination, float dt);
+  void scatter(const SnowLayerShape &layer, Point impulse, bool head);
+  void advanceFragments(float dt);
   void spawn(bool fill = false);
   void depositBall(Point p);
   void brush(Point p, float dt, int tool);
@@ -88,10 +106,12 @@ public:
   std::vector<Surface> surfaces;
   std::vector<Rect> occluders;
   std::vector<Ball> balls;
+  std::vector<Fragment> fragments;
   World(float w, float h, uint32_t seed = 1);
   bool layout(const std::vector<Window> &frontToBack, float ground);
   void step(float dt, Point cursor, const Settings &settings,
             bool economical = false, bool draggingWindow = false);
+  void interruptBrush() { brushStrokeStarted = false; }
   void clear();
   void plow();
   void snowman();

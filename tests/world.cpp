@@ -55,8 +55,80 @@ static void dragTracking() {
   assert(world.layout({window}, 600));
 }
 
+static void sweepSnowman() {
+  World world(400, 300, 42);
+  world.layout({{17, {60, 200, 290, 80}}}, 295);
+  auto &ledge = world.surfaces.front();
+  Settings settings;
+  settings.autoPlow = false;
+  world.balls.push_back({17, 140, 11, 3});
+  const auto layers = world.balls.front().shape(ledge);
+  const auto head = layers[2].center;
+  auto step = [&](Point p, bool dragging = false) {
+    world.step(1.f / 60, p, settings, false, dragging);
+  };
+  step({head.x + 50, head.y}); // First observation has no stroke history.
+  assert(world.fragments.empty() && world.balls.front().stack == 3);
+  step({head.x - 50, head.y});
+  assert(world.balls.size() == 1 && world.balls.front().stack == 2 &&
+         world.balls.front().decoratedBody);
+  assert(!world.fragments.empty());
+  float horizontal = 0;
+  bool carrot = false, scarf = false;
+  for (const auto &f : world.fragments) {
+    horizontal += f.velocity.x;
+    carrot |= f.kind == FragmentKind::Carrot;
+    scarf |= f.kind == FragmentKind::Scarf;
+  }
+  assert(horizontal < 0 && carrot && scarf);
+  const auto first = world.fragments.front();
+  settings.paused = true;
+  step({0, 0});
+  settings.paused = false;
+  assert(world.fragments.front().position.x == first.position.x &&
+         world.fragments.front().life == first.life);
+  const auto base = layers[0].center;
+  step({base.x - 30, base.y});
+  step({base.x + 35, base.y});
+  assert(world.balls.empty());
+  world.flakes.clear();
+  for (int i = 0; i < 110; ++i)
+    step({0, 0});
+  assert(world.fragments.empty());
+  assert(*std::max_element(ledge.depth.begin(), ledge.depth.end()) > 0);
+
+  world.clear();
+  world.balls.push_back({17, 140, 11, 3});
+  settings.tool = 2;
+  step({head.x - 40, head.y});
+  step({head.x + 40, head.y});
+  settings.tool = 1;
+  step({head.x - 40, head.y});
+  step({head.x + 40, head.y}, true);
+  step({head.x - 40, head.y});
+  step({-1, -1});
+  step({head.x + 40, head.y});
+  assert(world.fragments.empty() && world.balls.front().stack == 3);
+  const auto middle = layers[1].center;
+  world.interruptBrush();
+  step({middle.x - 45, middle.y});
+  step({middle.x + 45, middle.y});
+  assert(world.balls.size() == 1 && world.balls.front().stack == 1);
+  world.clear();
+  assert(world.fragments.empty());
+
+  // A single fast stroke may intersect many stacks on the same ledge.
+  for (int i = 0; i < 48; ++i)
+    world.balls.push_back({17, 20.f + 5 * i, 11, 3});
+  step({65, base.y});
+  step({340, base.y});
+  assert(world.balls.empty() && !world.fragments.empty() &&
+         world.fragments.size() <= 320);
+}
+
 int main() {
   dragTracking();
+  sweepSnowman();
   World w(640, 400, 81);
   Window front{7, {100, 50, 100, 150}}, back{9, {40, 110, 440, 200}};
   w.layout({front, back}, 380);

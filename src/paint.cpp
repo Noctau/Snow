@@ -118,25 +118,62 @@ void scene(Painter &p, const World &w, int mode) {
   pine(p, x + 199, y - 2, 58, true);
   p.endScenery();
 }
-void ball(Painter &p, float x, float y, float r, int n) {
-  for (int i = 0; i < n; ++i) {
-    y -= r;
+void ball(Painter &p, const Ball &ball, const Surface &surface) {
+  auto layers = ball.shape(surface);
+  for (int i = 0; i < ball.stack; ++i) {
+    auto [center, r] = layers[i];
+    auto [x, y] = center;
     disc(p, x, y, r, ice);
     disc(p, x - r * .07f, y - r * .12f, r * .88f, snowcap);
-    if (n == 3 && i == 1) {
+    if ((ball.stack == 3 || ball.decoratedBody) && i == 1) {
       disc(p, x, y - 2, 1.3f, ink);
       disc(p, x, y + 3, 1.3f, ink);
       p.line({x - r * .79f, y}, {x - r - 6, y - 5}, 1.7f, 0x735447ff);
       p.line({x + r * .79f, y}, {x + r + 6, y - 5}, 1.7f, 0x735447ff);
     }
-    if (n == 3 && i == 2) {
+    if (i == 2) {
       disc(p, x - 2, y - 1, 1, ink);
       disc(p, x + 2, y - 1, 1, ink);
       p.shape({{x + 1, y}, {x + 7, y + 1}, {x + 1, y + 2}}, 0xe67f36ff);
       p.line({x - r, y + r * .7f}, {x + r, y + r * .7f}, 2.4f, 0xc45444ff);
     }
-    y -= r * .77f;
-    r *= .79f;
+  }
+}
+void fragment(Painter &p, const Fragment &f) {
+  float r = f.radius;
+  auto tint = [&](Ink c) {
+    return (c & 0xffffff00) |
+           uint32_t(255 * std::clamp(f.life / .22f, 0.f, 1.f));
+  };
+  if (f.kind == FragmentKind::Powder) {
+    disc(p, f.position.x, f.position.y, r, tint(0xe4f3ffff));
+    return;
+  }
+  float c = std::cos(f.angle), s = std::sin(f.angle);
+  auto point = [&](float x, float y) {
+    return Point{f.position.x + r * (x * c - y * s),
+                 f.position.y + r * (x * s + y * c)};
+  };
+  switch (f.kind) {
+  case FragmentKind::Crust:
+    p.shape({point(-.9f, -.5f), point(-.1f, -1), point(.9f, -.4f),
+             point(.7f, .7f), point(-.45f, .85f)},
+            tint(ice));
+    p.shape({point(-.9f, -.5f), point(-.1f, -1), point(.9f, -.4f),
+             point(.05f, .12f)},
+            tint(snowcap));
+    break;
+  case FragmentKind::Carrot:
+    p.shape({point(-.65f, -.45f), point(1.3f, 0), point(-.65f, .4f)},
+            tint(0xe67f36ff));
+    break;
+  case FragmentKind::Scarf:
+    p.shape({point(-.9f, -.15f), point(.05f, -.25f), point(.92f, .1f),
+             point(.74f, .43f), point(0, .06f), point(-.88f, .18f)},
+            tint(0xc45444ff));
+    break;
+  case FragmentKind::Powder:
+    break;
   }
 }
 void vehicle(Painter &p, const World &w, int mode) {
@@ -235,8 +272,9 @@ void paint(Painter &p, const World &w, const Settings &settings) {
   for (auto &b : w.balls)
     for (auto &s : w.surfaces)
       if (s.id == b.shelf && s.exposed(s.frame.x + b.localX))
-        ball(p, s.frame.x + b.localX,
-             s.frame.y - s.height(s.frame.x + b.localX), b.radius, b.stack);
+        ball(p, b, s);
+  for (const auto &f : w.fragments)
+    fragment(p, f);
   if (w.plowX >= -100)
     vehicle(p, w, settings.vehicle);
   for (auto f : w.flakes) {

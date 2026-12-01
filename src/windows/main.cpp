@@ -349,6 +349,8 @@ void setFrameRate(int rate) {
   currentRate = rate;
 }
 void schedule() {
+  for (auto &l : layers)
+    l->world->interruptBrush();
   previous = 0;
   nextPowerCheck = 0;
   tracking.invalidate();
@@ -386,6 +388,7 @@ void tick() {
   previous = now;
   for (auto &l : layers) {
     if (l->full && cfg.fullscreen) {
+      l->world->interruptBrush();
       if (IsWindowVisible(l->hwnd))
         ShowWindow(l->hwnd, SW_HIDE);
       continue;
