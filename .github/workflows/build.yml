@@ -1,0 +1,54 @@
+name: Build Snow
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify repository downloads
+        working-directory: downloads
+        run: shasum -a 256 -c SHA256SUMS.txt
+      - name: Test snow simulation
+        run: |
+          mkdir -p build
+          clang++ -std=c++17 -fsanitize=address,undefined tests/world.cpp src/world.cpp -o build/tests
+          build/tests
+      - name: Package universal app
+        run: scripts/macos.sh
+      - name: Launch app from packaged image
+        run: scripts/test-macos-package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Snow-macOS
+          path: dist/Snow-macOS.dmg
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test on Windows x64
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          ./scripts/windows.ps1
+          cl.exe /nologo /std:c++17 /EHsc /utf-8 /Febuild/tests.exe tests/world.cpp src/world.cpp
+          if ($LASTEXITCODE) { throw 'Test compilation failed' }
+          ./build/tests.exe
+          if ($LASTEXITCODE) { throw 'Simulation failed' }
+          $app = "$env:LOCALAPPDATA\Programs\Noctau\Snow"
+          $setup = Start-Process ./dist/Snow-Windows-Setup.exe -ArgumentList /S -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw 'Installation failed' }
+          $run = Start-Process "$app\Snow.exe" -ArgumentList '--smoke' -PassThru
+          if (!$run.WaitForExit(30000) -or $run.ExitCode -ne 0) { throw 'Overlay smoke test failed' }
+          $remove = Start-Process "$app\Uninstall.exe" -ArgumentList "/S _?=$app" -PassThru -Wait
+          if ($remove.ExitCode -ne 0 -or (Test-Path "$app\Snow.exe")) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Snow-Windows
+          path: dist/Snow-Windows-Setup.exe

@@ -1,0 +1,95 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <random>
+#include <vector>
+
+namespace snow {
+struct Point {
+  float x, y;
+};
+struct Rect {
+  float x, y, w, h;
+  bool contains(Point p) const {
+    return x <= p.x && p.x < x + w && y <= p.y && p.y < y + h;
+  }
+};
+struct Window {
+  uint64_t id;
+  Rect frame;
+  bool shelf = true;
+};
+struct Range {
+  float a, b;
+};
+struct Surface {
+  uint64_t id;
+  Rect frame;
+  std::vector<Range> visible;
+  std::vector<float> depth;
+  bool exposed(float x) const;
+  float height(float x) const;
+};
+enum Command {
+  Pause = 1,
+  Clear,
+  StartAtLogin,
+  Power,
+  Fullscreen,
+  Lights,
+  AutoPlow,
+  Help,
+  Quit,
+  PlowNow,
+  AddSnowman,
+  Weather = 20,
+  Wind = 30,
+  Tool = 40,
+  Scene = 50,
+  Vehicle = 60,
+  ChooseImage = 70,
+  ChooseBadge,
+  RemoveBadge
+};
+struct Settings {
+  int weather = 1, wind = 1, tool = 1, scene = 0, vehicle = 0;
+  bool paused = false, power = true, fullscreen = true, lights = false,
+       autoPlow = true;
+  bool change(int command);
+  bool checked(int command) const;
+};
+struct Flake {
+  float x, y, depth, phase, side = 0;
+};
+struct Ball {
+  uint64_t shelf;
+  float localX, radius;
+  int stack;
+};
+class World {
+  std::mt19937 rng;
+  float emission = 0, stillTime = 0, carried = 0, plowTimer = 0;
+  Point lastMouse{-10000, -10000};
+  float random();
+  void spawn(bool fill = false);
+  void depositBall(Point p);
+  void brush(Point p, float dt, int tool);
+
+public:
+  float width, height, time = 0, plowX = -1000, floorY;
+  std::vector<Flake> flakes;
+  std::vector<Surface> surfaces;
+  std::vector<Rect> occluders;
+  std::vector<Ball> balls;
+  World(float w, float h, uint32_t seed = 1);
+  void layout(const std::vector<Window> &frontToBack, float ground);
+  void step(float dt, Point cursor, const Settings &settings,
+            bool economical = false);
+  void clear();
+  void plow();
+  void snowman();
+  float heldBall() const { return carried; }
+  Point pointer() const { return lastMouse; }
+};
+} // namespace snow
