@@ -1,10 +1,53 @@
 #pragma once
 #include "../paint.hpp"
 #import <Cocoa/Cocoa.h>
+#import <ImageIO/ImageIO.h>
+// Slice the sheet once. The subimages retain their provider for the lifetime
+// of the renderer and can be drawn by every display without decoding again.
+class WinterArt {
+  std::array<CGImageRef, snow::illustrationCount> images{};
+
+public:
+  explicit WinterArt(NSURL *url) {
+    if (!url)
+      return;
+    CGImageSourceRef source =
+        CGImageSourceCreateWithURL((__bridge CFURLRef)url, nullptr);
+    if (!source)
+      return;
+    CGImageRef sheet = CGImageSourceCreateImageAtIndex(source, 0, nullptr);
+    CFRelease(source);
+    if (!sheet)
+      return;
+    if (CGImageGetWidth(sheet) == snow::sheetWidth * snow::artScale &&
+        CGImageGetHeight(sheet) == snow::sheetHeight * snow::artScale) {
+      for (size_t i = 0; i < images.size(); ++i) {
+        auto t = snow::tileAt(int(i));
+        images[i] = CGImageCreateWithImageInRect(
+            sheet, CGRectMake(t.x * snow::artScale, t.y * snow::artScale,
+                              t.w * snow::artScale, t.h * snow::artScale));
+      }
+    }
+    CGImageRelease(sheet);
+  }
+  WinterArt(const WinterArt &) = delete;
+  ~WinterArt() {
+    for (auto img : images)
+      if (img)
+        CGImageRelease(img);
+  }
+  CGImageRef get(int index) const { return images[index]; }
+  static const WinterArt &bundled() {
+    static const WinterArt art(
+        [NSBundle.mainBundle URLForResource:@"winter" withExtension:@"png"]);
+    return art;
+  }
+};
 class QuartzPainter final : public snow::Painter {
   CGContextRef ctx;
   NSImage *image;
   NSImage *badgeImage;
+  const WinterArt &art;
   static CGFloat r(snow::Ink c, int shift) {
     return ((c >> shift) & 255) / 255.;
   }
@@ -14,8 +57,9 @@ class QuartzPainter final : public snow::Painter {
 
 public:
   QuartzPainter(CGContextRef context, NSImage *picture = nil,
-                NSImage *badge = nil)
-      : ctx(context), image(picture), badgeImage(badge) {}
+                NSImage *badge = nil,
+                const WinterArt &artwork = WinterArt::bundled())
+      : ctx(context), image(picture), badgeImage(badge), art(artwork) {}
   void oval(float x, float y, float w, float h, snow::Ink c) override {
     fill(c);
     CGContextFillEllipseInRect(ctx, CGRectMake(x, y, w, h));
@@ -48,6 +92,17 @@ public:
     }
   }
   void endScenery() override { CGContextRestoreGState(ctx); }
+  void illustration(snow::Illustration id, snow::Rect r, int pose) override {
+    auto img = art.get(snow::tileIndex(id, pose));
+    if (!img)
+      return;
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, r.x, r.y + r.h);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, r.w, r.h), img);
+    CGContextRestoreGState(ctx);
+  }
   bool picture(snow::Rect r, bool badge) override {
     NSImage *selected = badge ? badgeImage : image;
     if (!selected || selected.size.width <= 0 || selected.size.height <= 0)

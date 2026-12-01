@@ -33,8 +33,8 @@ static Settings loadSettings() {
   s.weather = number(@"weather", 2);
   s.wind = number(@"wind", 2);
   s.tool = number(@"tool", 2);
-  s.scene = number(@"scene", 2);
-  s.vehicle = number(@"vehicle", 4);
+  s.scene = number(@"scene", 3);
+  s.vehicle = number(@"vehicle", 5);
   s.lights = [d boolForKey:@"lights"];
   s.power = [d boolForKey:@"power"];
   s.fullscreen = [d boolForKey:@"fullscreen"];
@@ -183,6 +183,9 @@ static void toggleLogin() {
     cfg.paused = false;
     cfg.fullscreen = false;
     cfg.scene = 1;
+    for (int i = 0; i < illustrationCount; ++i)
+      if (!WinterArt::bundled().get(i))
+        exit(8);
     cfg.lights = true;
   }
   if (!custom && cfg.vehicle == 3)

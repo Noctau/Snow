@@ -32,9 +32,9 @@ bool Settings::change(int c) {
     wind = c - Wind;
   else if (c >= Tool && c <= Tool + 2)
     tool = c - Tool;
-  else if (c >= Scene && c <= Scene + 2)
+  else if (c >= Scene && c <= Scene + 3)
     scene = c - Scene;
-  else if (c >= Vehicle && c <= Vehicle + 4)
+  else if (c >= Vehicle && c <= Vehicle + 5)
     vehicle = c - Vehicle;
   else
     switch (c) {

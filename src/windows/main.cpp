@@ -16,11 +16,13 @@
 #include <atomic>
 #include <chrono>
 #include <commdlg.h>
+#include <cstring>
 #include <dwmapi.h>
 #include <memory>
 #include <shellapi.h>
 #include <shellscalingapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <string>
 #include <wtsapi32.h>
 
@@ -149,8 +151,8 @@ void preferences(bool save) {
   field(L"Weather", cfg.weather, 2);
   field(L"Wind", cfg.wind, 2);
   field(L"Tool", cfg.tool, 2);
-  field(L"Scene", cfg.scene, 2);
-  field(L"Vehicle", cfg.vehicle, 4);
+  field(L"Scene", cfg.scene, 3);
+  field(L"Vehicle", cfg.vehicle, 5);
   field(L"Lights", cfg.lights, 1);
   field(L"Power", cfg.power, 1);
   field(L"Fullscreen", cfg.fullscreen, 1);
@@ -158,9 +160,51 @@ void preferences(bool save) {
   field(L"AutoPlow", cfg.autoPlow, 1);
 }
 
+// Copy premultiplied pixels once, while the resource stream is still alive.
+std::vector<uint32_t> loadWinterArt() {
+  HRSRC res = FindResourceW(instance, MAKEINTRESOURCEW(2), RT_RCDATA);
+  if (!res)
+    return {};
+  const auto *bytes =
+      static_cast<const BYTE *>(LockResource(LoadResource(instance, res)));
+  if (!bytes)
+    return {};
+  IStream *stream = SHCreateMemStream(bytes, SizeofResource(instance, res));
+  if (!stream)
+    return {};
+  std::vector<uint32_t> pixels;
+  {
+    gd::Bitmap sheet(stream);
+    constexpr int width = sheetWidth * artScale,
+                  height = sheetHeight * artScale;
+    gd::Rect area(0, 0, width, height);
+    gd::BitmapData data{};
+    if (sheet.GetWidth() == width && sheet.GetHeight() == height &&
+        sheet.LockBits(&area, gd::ImageLockModeRead, PixelFormat32bppPARGB,
+                       &data) == gd::Ok) {
+      pixels.resize(width * height);
+      for (int y = 0; y < height; ++y) {
+        auto *row = static_cast<const BYTE *>(data.Scan0) + y * data.Stride;
+        std::memcpy(pixels.data() + y * width, row, width * sizeof(uint32_t));
+      }
+      sheet.UnlockBits(&data);
+    }
+  }
+  stream->Release();
+  return pixels;
+}
+const std::vector<uint32_t> &winterArt() {
+  static const auto pixels = loadWinterArt();
+  return pixels;
+}
 class WinPainter final : public DibPainter {
 public:
   using DibPainter::DibPainter;
+  void illustration(Illustration id, Rect r, int pose) override {
+    const auto &pixels = winterArt();
+    if (!pixels.empty())
+      drawTile(tileIndex(id, pose), r, pixels.data());
+  }
   bool picture(Rect r, bool badge) override {
     auto &selected = badge ? badgeImage : ::picture;
     if (!selected)
@@ -618,6 +662,9 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, LPWSTR args, int) {
   if (smoke) {
     cfg.paused = false;
     cfg.fullscreen = false;
+    cfg.scene = 1;
+    if (winterArt().empty())
+      return 4;
   }
   WNDCLASSW wc{};
   wc.hInstance = app;

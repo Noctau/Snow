@@ -8,7 +8,7 @@ try {
     }
     & rc.exe /nologo /fo build/Snow.res src/windows/Snow.rc
     Check 'Resource compilation'
-    & cl.exe /nologo /std:c++17 /EHsc /utf-8 /O2 /MT /guard:cf /D_WIN32_WINNT=0x0A00 /Fobuild\ src/world.cpp src/snowballs.cpp src/paint.cpp src/windows/main.cpp build/Snow.res /link /OUT:build\Snow.exe /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT gdiplus.lib dwmapi.lib shcore.lib wtsapi32.lib comdlg32.lib gdi32.lib shell32.lib advapi32.lib user32.lib ole32.lib uuid.lib
+    & cl.exe /nologo /std:c++17 /EHsc /utf-8 /O2 /MT /guard:cf /D_WIN32_WINNT=0x0A00 /Fobuild\ src/world.cpp src/snowballs.cpp src/paint.cpp src/windows/main.cpp build/Snow.res /link /OUT:build\Snow.exe /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT gdiplus.lib dwmapi.lib shcore.lib wtsapi32.lib comdlg32.lib gdi32.lib shlwapi.lib shell32.lib advapi32.lib user32.lib ole32.lib uuid.lib
     Check 'Application compilation'
     function Sign([string]$file) {
         if ($env:SNOW_WINDOWS_CERT_SHA1) {

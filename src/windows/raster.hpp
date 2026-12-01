@@ -14,6 +14,19 @@ class DibPainter : public Painter {
   std::vector<float> crossings, coverage;
   const std::vector<Rect> *occluders = nullptr;
 
+  struct CachedTile {
+    int w = 0, h = 0;
+    std::vector<uint32_t> pixels;
+  };
+  std::array<CachedTile, illustrationCount> cachedTiles;
+  static uint32_t mixPixel(uint32_t a, uint32_t b, float weight) {
+    auto channel = [&](int shift) {
+      float first = float((a >> shift) & 255);
+      return uint32_t(first + (float((b >> shift) & 255) - first) * weight +
+                      .5f);
+    };
+    return channel(24) << 24 | channel(16) << 16 | channel(8) << 8 | channel(0);
+  }
   void mark(int left, int y, int right) {
     for (int i = y / tile * columns + left / tile,
              end = y / tile * columns + (right - 1) / tile;
@@ -57,6 +70,45 @@ class DibPainter : public Painter {
   }
 
 protected:
+  // The sheet is immutable. Filter each pose once at the monitor's actual DPI.
+  // Subsequent frames composite the cached premultiplied pixels at native size.
+  void drawTile(int index, Rect r, const uint32_t *sheet) {
+    int w = int(std::round(r.w * scale)), h = int(std::round(r.h * scale));
+    if (w <= 0 || h <= 0)
+      return;
+    if (occluders)
+      for (const Rect &window : *occluders)
+        if (r.x >= window.x && r.y >= window.y &&
+            r.x + r.w <= window.x + window.w &&
+            r.y + r.h <= window.y + window.h)
+          return;
+
+    auto &tile = cachedTiles[index];
+    if (tile.w != w || tile.h != h) {
+      auto t = tileAt(index);
+      int sw = t.w * artScale, sh = t.h * artScale,
+          stride = sheetWidth * artScale;
+      const uint32_t *src = sheet + t.y * artScale * stride + t.x * artScale;
+      tile.pixels.resize(size_t(w) * h);
+      for (int y = 0; y < h; ++y) {
+        float sy = std::clamp((y + .5f) * sh / h - .5f, 0.f, float(sh - 1));
+        int iy = int(sy);
+        auto upper = src + iy * stride;
+        auto lower = src + std::min(iy + 1, sh - 1) * stride;
+        for (int x = 0; x < w; ++x) {
+          float sx = std::clamp((x + .5f) * sw / w - .5f, 0.f, float(sw - 1));
+          int ix = int(sx), next = std::min(ix + 1, sw - 1);
+          auto top = mixPixel(upper[ix], upper[next], sx - ix);
+          auto bottom = mixPixel(lower[ix], lower[next], sx - ix);
+          tile.pixels[size_t(y) * w + x] = mixPixel(top, bottom, sy - iy);
+        }
+      }
+      tile.w = w;
+      tile.h = h;
+    }
+    image(r, reinterpret_cast<const uint8_t *>(tile.pixels.data()), w, h,
+          w * 4);
+  }
   // The source is premultiplied BGRA, with stride in bytes.
   void image(Rect r, const uint8_t *source, int w, int h, int stride) {
     float x0 = r.x * scale, y0 = r.y * scale;

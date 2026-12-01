@@ -1,121 +1,50 @@
 #include "paint.hpp"
 namespace snow {
 namespace {
-constexpr Ink snowcap = 0xf1f8ffff, ice = 0xb9d8e9ef, ink = 0x203c50ff,
-              amber = 0xffbd63ff;
+constexpr Ink snowcap = 0xf1f8ffff, ice = 0xb9d8e9ef, ink = 0x203c50ff;
 void disc(Painter &p, float x, float y, float r, Ink c) {
   p.oval(x - r, y - r, 2 * r, 2 * r, c);
 }
-void pine(Painter &p, float x, float y, float h, bool near) {
-  Ink shade = near ? 0x204b53ff : 0x50767ef2;
-  p.line({x, y - h * .6f}, {x, y}, h * .055f, shade);
-  for (int i = 0; i < 3; ++i) {
-    float tip = y - h + i * h * .19f, w = h * (.14f + i * .042f);
-    p.shape({{x, tip},
-             {x + w, tip + h * .43f},
-             {x + w * .15f, tip + h * .38f},
-             {x - w, tip + h * .44f}},
-            shade);
-    p.shape({{x, tip},
-             {x + w * .54f, tip + h * .24f},
-             {x + w * .04f, tip + h * .19f},
-             {x - w * .54f, tip + h * .27f}},
-            ice);
+void chimneySmoke(Painter &p, Point chimney, float time, float scale) {
+  for (int i = 0; i < 6; ++i) {
+    float t = std::fmod(time * .21f + i / 6.f, 1.f);
+    float drift = t * (10 + 3 * std::sin(time * .7f + t * 4));
+    float size = (1.7f + 5.2f * t) * scale;
+    p.oval(chimney.x + drift * scale - size, chimney.y - 24 * t * scale - size,
+           size * 2.4f, size * 1.65f,
+           0xe7dcd200u | uint32_t(82 * (1 - t) * (1 - t)));
   }
 }
+
 void scene(Painter &p, const World &w, int mode) {
-  // A small illustrated landscape on the exposed desktop, behind normal
-  // windows.
+  // Shrink the whole vignette and its animated accents together on small
+  // displays.
+  const float k = std::min({1.f, w.width / sheetWidth, w.floorY / sceneHeight});
+  const float x = w.width - sheetWidth * k, y = w.floorY - sceneHeight * k;
+  auto point = [&](float dx, float dy) {
+    return Point{x + dx * k, y + dy * k};
+  };
+  Rect stage{x, y, sheetWidth * k, sceneHeight * k};
   p.beginScenery(w.occluders);
-  float x = std::max(0.f, w.width - 272), y = w.floorY;
-  p.oval(x + 3, y - 13, 268, 22, 0xc0dfebed);
-  pine(p, x + 36, y - 4, 49, false);
-  pine(p, x + 60, y - 8, 72, false);
-  pine(p, x + 222, y - 5, 83, false);
-  pine(p, x + 245, y - 3, 57, true);
-  if (mode == 1) {
-    p.shape({{x + 94, y - 49},
-             {x + 144, y - 72},
-             {x + 184, y - 46},
-             {x + 184, y - 6},
-             {x + 94, y - 6}},
-            0x79594aff);
-    p.shape({{x + 145, y - 71},
-             {x + 181, y - 48},
-             {x + 181, y - 6},
-             {x + 145, y - 6}},
-            0x91694fff);
-    p.shape({{x + 109, y - 71},
-             {x + 120, y - 74},
-             {x + 120, y - 52},
-             {x + 109, y - 52}},
-            0x65514aff);
-    p.shape({{x + 80, y - 42},
-             {x + 103, y - 72},
-             {x + 150, y - 79},
-             {x + 192, y - 47},
-             {x + 182, y - 44},
-             {x + 147, y - 68},
-             {x + 136, y - 48}},
-            ink);
-    p.shape({{x + 79, y - 46},
-             {x + 102, y - 76},
-             {x + 150, y - 83},
-             {x + 192, y - 50},
-             {x + 182, y - 49},
-             {x + 149, y - 73},
-             {x + 135, y - 52}},
-            snowcap);
-    for (int i = 0; i < 5; ++i) {
-      float sy = y - 10 - 6 * i;
-      p.line({x + 96, sy}, {x + 142, sy - 2}, .75f, 0x523e36aa);
-      p.line({x + 146, sy - 2}, {x + 182, sy}, .75f, 0x634737aa);
+  if (mode == 2) {
+    float sweep = std::sin(w.time * .49f);
+    Point lamp = point(104, 36);
+    for (int i = 0; i < 12; ++i) {
+      float from = i / 12.f, to = (i + 1) / 12.f;
+      auto edge = [&](float t, float side) {
+        return point(104 + 133 * sweep * t, 36 + (side * 8 - 3) * t);
+      };
+      p.shape({edge(from, -1), edge(to, -1), edge(to, 1), edge(from, 1)},
+              0xffe6af00u | uint32_t(43 * (1 - from) * std::abs(sweep)));
     }
-    for (float dx : {106.f, 126.f, 159.f}) {
-      p.oval(x + dx - 4, y - 40, 18, 23, 0xffc97e1a);
-      p.line({x + dx - 2, y - 20}, {x + dx + 12, y - 20}, 2.4f, ice);
-      p.shape({{x + dx, y - 36},
-               {x + dx + 10, y - 36},
-               {x + dx + 10, y - 21},
-               {x + dx, y - 21}},
-              amber);
-      p.line({x + dx + 5, y - 36}, {x + dx + 5, y - 21}, 1.6f, ink);
-      p.line({x + dx, y - 29}, {x + dx + 10, y - 29}, 1.6f, ink);
-    }
-    for (int i = 0; i < 5; ++i) {
-      float t = std::fmod(w.time * .22f + i * .2f, 1.f);
-      disc(p, x + 115 + std::sin(t * 5) * 5 + t * 15, y - 77 - t * 31,
-           2 + t * 5, 0xe3edf000u + uint32_t(78 * (1 - t)));
-    }
+    p.illustration(Illustration::Lighthouse, stage);
+    disc(p, lamp.x, lamp.y, (1.3f + std::abs(sweep)) * k, 0xffdfa88c);
   } else {
-    // A timber lookout with a slowly rotating lantern.
-    p.shape({{x + 118, y - 8},
-             {x + 134, y - 89},
-             {x + 151, y - 89},
-             {x + 167, y - 8}},
-            0xdbe7e9ff);
-    p.shape({{x + 126, y - 46},
-             {x + 160, y - 37},
-             {x + 156, y - 56},
-             {x + 130, y - 64}},
-            0xb75543ff);
-    p.shape({{x + 131, y - 88},
-             {x + 155, y - 88},
-             {x + 155, y - 103},
-             {x + 131, y - 103}},
-            amber);
-    for (float dx : {131.f, 143.f, 155.f})
-      p.line({x + dx, y - 88}, {x + dx, y - 103}, 2, ink);
-    p.shape({{x + 126, y - 103}, {x + 143, y - 117}, {x + 161, y - 103}}, ink);
-    p.line({x + 126, y - 87}, {x + 161, y - 87}, 4, ink);
-    float beam = std::cos(w.time * .66f);
-    p.shape({{x + 143, y - 97},
-             {x + 143 + beam * 105, y - 109},
-             {x + 143 + beam * 105, y - 83}},
-            0xffe6a826);
+    bool station = mode == 3;
+    chimneySmoke(p, station ? point(57, 25) : point(239, 24), w.time, k);
+    p.illustration(station ? Illustration::Station : Illustration::Cabin,
+                   stage);
   }
-  pine(p, x + 75, y - 3, 43, true);
-  pine(p, x + 199, y - 2, 58, true);
   p.endScenery();
 }
 void ball(Painter &p, Point center, float r,
@@ -177,57 +106,58 @@ void fragment(Painter &p, const Fragment &f) {
   }
 }
 void vehicle(Painter &p, const World &w, int mode) {
-  float x = w.plowX, y = w.floorY;
-  if (mode == 3 && p.picture({x - 20, y - 34, 40, 34})) {
-  } else if (mode == 2) {
-    p.oval(x - 12, y - 32, 21, 30, ink);
-    disc(p, x + 1, y - 29, 9, ink);
-    p.oval(x - 6, y - 24, 13, 20, snowcap);
-    disc(p, x + 4, y - 31, 1.4f, snowcap);
-    p.shape({{x + 8, y - 30}, {x + 16, y - 27}, {x + 8, y - 25}}, amber);
-    p.line({x - 9, y - 2}, {x - 2, y - 2}, 3, amber);
-    p.line({x + 3, y - 2}, {x + 10, y - 2}, 3, amber);
-    p.line({x + 4, y - 15}, {x + 19, y - 22}, 3, ink);
+  const float x = w.plowX, y = w.floorY;
+  const bool custom = mode == 3 && p.picture({x - 20, y - 34, 40, 34});
+  if (custom) {
+    p.line({x + 12, y - 11}, {x + 26, y - 5}, 2, ink);
+    p.shape(
+        {{x + 22, y - 14}, {x + 27, y - 15}, {x + 30, y - 2}, {x + 20, y - 2}},
+        ice);
   } else {
-    Ink body = mode == 1 ? 0x64afaaff : mode == 4 ? 0xb15c4aff : 0xe8934bff;
-    p.shape({{x - 19, y - 21},
-             {x - 13, y - 21},
-             {x - 12, y - 32},
-             {x + 2, y - 32},
-             {x + 6, y - 21},
-             {x + 16, y - 20},
-             {x + 18, y - 8},
-             {x - 19, y - 8}},
-            body);
-    p.shape({{x - 10, y - 29}, {x, y - 29}, {x + 3, y - 21}, {x - 10, y - 21}},
-            ink);
-    p.line({x - 14, y - 33}, {x + 3, y - 33}, 3, snowcap);
-    disc(p, x - 10, y - 8, 8, ink);
-    disc(p, x + 11, y - 6, 6, ink);
-    disc(p, x - 10, y - 8, 3, ice);
-    disc(p, x + 11, y - 6, 2, ice);
-    for (float wx : {x - 10, x + 11}) {
-      float a = w.time * 6;
-      p.line({wx - std::cos(a) * 3, y - 7 - std::sin(a) * 3},
-             {wx + std::cos(a) * 3, y - 7 + std::sin(a) * 3}, 1, ink);
+    Illustration id = Illustration::Tractor;
+    float posesPerSecond = 13;
+    switch (mode) {
+    case 1:
+      id = Illustration::Snowmobile;
+      posesPerSecond = 19;
+      break;
+    case 2:
+      id = Illustration::Penguin;
+      posesPerSecond = 11;
+      break;
+    case 4:
+      id = Illustration::Vintage;
+      posesPerSecond = 14;
+      break;
+    case 5:
+      id = Illustration::Fox;
+      posesPerSecond = 12;
+      break;
     }
-    if (mode == 4) {
-      p.line({x + 9, y - 20}, {x + 9, y - 32}, 2.5f, ink);
-      p.line({x + 11, y - 20}, {x + 17, y - 20}, 2, amber);
+    const float phase = std::fmod(w.time * posesPerSecond, float(crewPoses));
+    const bool walking = mode == 2 || mode == 5;
+    float bounce = walking ? .9f * std::abs(std::sin(phase * .7854f)) : 0;
+    // The leading edge of each blade lines up with the simulation's clearing
+    // front.
+    p.illustration(id,
+                   {x + 26 - crewWidth, y - crewHeight - bounce + 1, crewWidth,
+                    crewHeight},
+                   int(phase));
+    if (walking) {
+      for (int i = 0; i < 4; ++i) {
+        float age = std::fmod(w.time * 2.6f + .25f * i, 1.f);
+        p.oval(x - 19 - age * 33, y - 1.6f + (i % 2) * .7f, 3.2f, 1.3f,
+               0xb6cfdf00u | uint32_t(78 * (1 - age)));
+      }
     }
-    if (mode == 1)
-      p.line({x - 13, y - 4}, {x + 12, y - 4}, 5, ink);
   }
-  for (int i = 0; i < 5; ++i) {
-    float t = std::fmod(w.time * 1.7f + i * .2f, 1.f);
-    disc(p, x + 29 + t * 13, y - 4 - std::sin(t * 3.14f) * 9, 1.8f - t,
-         0xeaf6ffd8);
+  for (int i = 0; i < 7; ++i) {
+    float t = std::fmod(w.time * 1.9f + i / 7.f, 1.f);
+    float lift = mode == 2 || mode == 5 ? 7.f : 13.f;
+    disc(p, x + 24 + t * 15, y - 2 - std::sin(t * 3.14159f) * lift,
+         1.9f - 1.3f * t, 0xeaf6ff00u | uint32_t(195 * (1 - t)));
   }
-  p.line({x + 13, y - 11}, {x + 27, y - 4}, 2, ink);
-  p.shape(
-      {{x + 22, y - 14}, {x + 26, y - 15}, {x + 30, y - 2}, {x + 20, y - 2}},
-      ice);
-  p.picture({x + 16, y - 21, 17, 17}, true);
+  p.picture({x + 14, y - 19, 15, 15}, true);
 }
 } // namespace
 void paint(Painter &p, const World &w, const Settings &settings) {

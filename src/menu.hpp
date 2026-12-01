@@ -18,6 +18,7 @@ inline std::vector<Item> menu(const Settings &s, bool hasImage,
   auto vehicles =
       options(Vehicle, {L"Трактор", L"Снегоход", L"Пингвин с лопатой"});
   vehicles.insert(vehicles.begin() + 1, {Vehicle + 4, L"Ретро-трактор"});
+  vehicles.push_back({Vehicle + 5, L"Лис с метлой"});
   if (hasImage)
     vehicles.push_back({Vehicle + 3, L"Моя картинка"});
   vehicles.push_back({ChooseImage, L"Выбрать картинку…"});
@@ -33,7 +34,8 @@ inline std::vector<Item> menu(const Settings &s, bool hasImage,
            options(Tool,
                    {L"Без инструмента", L"Смахивать снег", L"Катать снежки"})},
           {0, L"Зимняя сцена",
-           options(Scene, {L"Только снег", L"Домик в елях", L"Полярный маяк"})},
+           options(Scene, {L"Только снег", L"Домик в елях", L"Полярный маяк",
+                           L"Зимняя станция"})},
           {Lights, L"Гирлянды на окнах"},
           {0, L"Уборщик", std::move(vehicles)},
           {0,
@@ -61,7 +63,8 @@ inline const wchar_t *guide =
     L"Снеговик получается из отдельной вертикальной башни ровно в три шара. "
     L"Ставьте шары рядом, чтобы строить стены. В режиме «Смахивать снег» "
     L"проведите по голове или основанию снеговика.\n\n"
-    L"В «Зимней сцене» можно зажечь маяк или поселить домик на свободной части "
+    L"В «Зимней сцене» можно выбрать домик, маяк или станцию для свободной "
+    L"части "
     L"рабочего стола. Меню «Действия» позволяет сразу увидеть уборщика или "
     L"снеговика.";
 } // namespace snow

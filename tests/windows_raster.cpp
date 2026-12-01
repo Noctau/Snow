@@ -6,6 +6,20 @@ namespace {
 class TestPainter final : public DibPainter {
 public:
   using DibPainter::DibPainter;
+  void illustration(Illustration id, Rect r, int pose) override {
+    static const auto sheet = [] {
+      constexpr int stride = sheetWidth * artScale;
+      std::vector<uint32_t> data(stride * sheetHeight * artScale);
+      for (int i = 0; i < illustrationCount; ++i) {
+        auto tile = tileAt(i);
+        for (int y = tile.y * artScale; y < (tile.y + tile.h) * artScale; ++y)
+          std::fill_n(data.data() + y * stride + tile.x * artScale,
+                      tile.w * artScale, 0xff000001u + i);
+      }
+      return data;
+    }();
+    drawTile(tileIndex(id, pose), r, sheet.data());
+  }
   bool picture(Rect r, bool) override {
     const uint32_t pixels[] = {0xffff0000, 0x80008000, 0xff0000ff, 0};
     image(r, reinterpret_cast<const uint8_t *>(pixels), 2, 2, 8);
@@ -32,6 +46,8 @@ void primitives() {
   p.picture({65, 43, 2, 2}, false);
   assert(at(65, 43) == 0xffff0000 && at(66, 43) == 0x80008000);
   assert(at(65, 44) == 0xff0000ff && at(66, 44) == 0);
+  p.illustration(Illustration::Fox, {64, 42, 8, 8}, 7);
+  assert(at(66, 44) == 0xff000001u + illustrationCount - 1);
   p.clearFrame();
   assert(std::all_of(bits.begin(), bits.end(), [](auto v) { return !v; }));
 }

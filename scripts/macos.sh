@@ -10,7 +10,7 @@ clang++ -std=c++17 -O2 -Wall -Wextra -fobjc-arc -arch arm64 -arch x86_64 -mmacos
     src/world.cpp src/snowballs.cpp src/paint.cpp src/macos/main.mm -framework Cocoa -framework ServiceManagement \
     -framework UniformTypeIdentifiers -framework Vision -framework CoreImage -framework CoreVideo -framework ImageIO -o "$contents/MacOS/Snow"
 cp src/macos/Info.plist "$contents/Info.plist"
-cp assets/Snow.icns LICENSE "$contents/Resources"
+cp assets/Snow.icns assets/winter.png LICENSE "$contents/Resources"
 plutil -lint "$contents/Info.plist"
 identity=${SNOW_MAC_IDENTITY:--}
 if [[ "$identity" == "-" ]]; then

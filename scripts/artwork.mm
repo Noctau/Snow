@@ -79,7 +79,8 @@ int main() {
     });
     image(@"docs/preview.png", 1280, 640, [](auto ctx) {
       CGContextScaleCTM(ctx, 1.6, 1.6);
-      QuartzPainter p(ctx);
+      WinterArt art([NSURL fileURLWithPath:@"assets/winter.png"]);
+      QuartzPainter p(ctx, nil, nil, art);
       CGFloat colors[] = {.055, .12, .18, 1, .19, .32, .38, 1};
       gradient(ctx, 400, colors);
       p.shape({{0, 250},
