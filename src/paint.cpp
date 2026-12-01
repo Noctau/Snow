@@ -5,6 +5,45 @@ constexpr Ink snowcap = 0xf1f8ffff, ice = 0xb9d8e9ef, ink = 0x203c50ff;
 void disc(Painter &p, float x, float y, float r, Ink c) {
   p.oval(x - r, y - r, 2 * r, 2 * r, c);
 }
+void garland(Painter &p, const Surface &s, Range range, float time) {
+  // Anchor the cable to the window so its pattern follows it through occlusion.
+  constexpr float spacing = 21.f;
+  const float anchor = s.frame.x + spacing * .5f;
+  constexpr float drops[] = {1.6f, 4.f, 4.8f, 3.8f};
+  constexpr Ink glass[] = {0xffb52bff, 0xff465aff, 0x00d7a4ff, 0xff9750ff,
+                           0x449effff};
+  constexpr Ink rim[] = {0xb96517ff, 0xae3041ff, 0x187965ff, 0xb8552aff,
+                         0x365eb7ff};
+  int first = std::max(0, int(std::ceil((range.a - anchor) / spacing)));
+  for (int i = first;; ++i) {
+    float x = anchor + spacing * i;
+    if (x + 3 > range.b)
+      break;
+    float socket = s.frame.y + drops[i % 4];
+    if (x + spacing <= range.b) {
+      float next = s.frame.y + drops[(i + 1) % 4];
+      p.line({x, socket}, {x + spacing, next}, 1.15f, 0x38564deb);
+    }
+    float room = std::min(x - range.a, range.b - x);
+    if (room < 3)
+      continue;
+    int hue = i % 5;
+    float wave = .5f + .5f * std::sin(time * 1.9f - i * .55f);
+    float y = socket + 4.6f;
+    // The soft outer light can touch the snow above the cable. Keep the
+    // saturated glass edge and hot filament readable even over white windows.
+    float halo = std::min(room, 8.f + 2.2f * wave);
+    Ink tint = glass[hue] & 0xffffff00u;
+    disc(p, x, y, halo, tint | uint32_t(19 + 10 * wave));
+    disc(p, x, y, .76f * halo, tint | uint32_t(30 + 22 * wave));
+    disc(p, x, y, .53f * halo, tint | uint32_t(51 + 33 * wave));
+    p.oval(x - 3.f, y - 3.8f, 6.f, 7.6f, rim[hue]);
+    p.oval(x - 2.6f, y - 3.3f, 5.2f, 6.6f, glass[hue]);
+    p.oval(x - 1.15f, y - 2.f, 2.3f, 3.8f, 0xfffae6e8u + uint32_t(20 * wave));
+    p.line({x - 1.55f, socket + .55f}, {x + 1.55f, socket + .55f}, 1.7f,
+           0x354c49ff);
+  }
+}
 void chimneySmoke(Painter &p, Point chimney, float time, float scale) {
   for (int i = 0; i < 6; ++i) {
     float t = std::fmod(time * .21f + i / 6.f, 1.f);
@@ -206,25 +245,8 @@ void paint(Painter &p, const World &w, const Settings &settings) {
         edge.push_back({range.b, s.frame.y});
         p.polygon(edge.data(), edge.size(), 0xdfedf6f5);
       }
-      if (settings.lights && s.id != 0) {
-        float anchor = s.frame.x + 8;
-        int first = std::max(0, int(std::ceil((range.a - anchor) / 18.f)));
-        for (int i = first; anchor + i * 18 + 3 < range.b; ++i) {
-          float x = anchor + i * 18, y = s.frame.y + 3 + (i % 2) * 2;
-          if (x + 18 < range.b) {
-            p.line({x, y - 2}, {x + 9, s.frame.y + 5}, .9f, 0x44615de0);
-            p.line({x + 9, s.frame.y + 5},
-                   {x + 18, s.frame.y + 1 + ((i + 1) % 2) * 2}, .9f,
-                   0x44615de0);
-          }
-          Ink hues[] = {0xffbf60ff, 0xd66f5fff, 0x63bdabff, 0xf5df9cff};
-          Ink c = hues[i % 4];
-          float glow = 1 + .8f * std::sin(w.time * 1.6f - i * .7f);
-          disc(p, x, y + 1, 3.8f + glow, (c & 0xffffff00) | 45);
-          p.oval(x - 1.6f, y - 1, 3.2f, 4.6f, c);
-          disc(p, x - .25f, y + .3f, .6f, snowcap);
-        }
-      }
+      if (settings.lights && s.id != 0)
+        garland(p, s, range, w.time);
     }
   for (auto &b : w.balls)
     for (auto &s : w.surfaces)
