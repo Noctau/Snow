@@ -12,6 +12,7 @@
 // clang-format on
 #include "../menu.hpp"
 #include "../paint.hpp"
+#include "../window_tracking.hpp"
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <memory>
@@ -37,7 +38,9 @@ std::unique_ptr<gd::Image> picture, badgeImage;
 bool suspended = false, locked = false, eco = false, smoke = false,
      hasDrawn = false;
 UINT_PTR frameTimer = 0;
-ULONGLONG previous = 0, nextGeometry = 0;
+ULONGLONG previous = 0, nextPowerCheck = 0;
+WindowTracking tracking;
+int currentRate = 0;
 DWORD readNumber(const wchar_t *name, DWORD fallback, DWORD limit) {
   DWORD value = 0, size = sizeof value;
   if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr,
@@ -275,7 +278,7 @@ BOOL CALLBACK addMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM) {
 void displays() {
   layers.clear();
   EnumDisplayMonitors(nullptr, nullptr, addMonitor, 0);
-  nextGeometry = 0;
+  tracking.invalidate();
 }
 struct DesktopWindow {
   HWND hwnd;
@@ -312,7 +315,8 @@ BOOL CALLBACK collect(HWND hwnd, LPARAM param) {
         {hwnd, rect, taskbar});
   return TRUE;
 }
-void geometry() {
+bool geometry() {
+  bool changed = false;
   std::vector<DesktopWindow> entries;
   EnumWindows(collect, reinterpret_cast<LPARAM>(&entries));
   HWND active = GetForegroundWindow();
@@ -333,38 +337,53 @@ void geometry() {
            !e.taskbar ||
                std::abs((r.top - l->bounds.top) / k - l->ground) > 1});
     }
-    l->world->layout(windows, l->ground);
+    if (l->world->layout(windows, l->ground))
+      changed = true;
   }
+  return changed;
+}
+void setFrameRate(int rate) {
+  if (frameTimer && currentRate == rate)
+    return;
+  frameTimer = SetTimer(host, 1, 1000 / rate, nullptr);
+  currentRate = rate;
 }
 void schedule() {
-  if (frameTimer) {
-    KillTimer(host, 1);
-    frameTimer = 0;
-  }
   previous = 0;
+  nextPowerCheck = 0;
+  tracking.invalidate();
   if (cfg.paused || suspended || locked) {
+    if (frameTimer)
+      KillTimer(host, 1);
+    frameTimer = 0;
     for (auto &l : layers)
       ShowWindow(l->hwnd, SW_HIDE);
-  } else
-    frameTimer = SetTimer(host, 1, eco ? 67 : 33, nullptr);
+  } else {
+    setFrameRate(tracking.frameRate(GetTickCount64() / 1000., eco));
+  }
 }
 void tick() {
+  if (!frameTimer)
+    return;
   ULONGLONG now = GetTickCount64();
-  if (now >= nextGeometry) {
-    geometry();
-    nextGeometry = now + ((GetKeyState(VK_LBUTTON) & 0x8000) ? 75 : 450);
-    SYSTEM_POWER_STATUS power{};
-    bool low = cfg.power && GetSystemPowerStatus(&power) &&
-               (power.SystemStatusFlag == 1 || power.ACLineStatus == 0);
-    if (low != eco) {
-      eco = low;
-      schedule();
-    }
-  }
-  float dt = previous ? (now - previous) / 1000.f : 1.f / 30;
-  previous = now;
+  double seconds = now / 1000.;
   POINT pos{};
   GetCursorPos(&pos);
+  const int primary = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+  const bool pressed = (GetAsyncKeyState(primary) & 0x8000) != 0;
+  if (tracking.shouldSample(seconds, pressed, {float(pos.x), float(pos.y)}) &&
+      geometry())
+    tracking.geometryChanged(seconds);
+  if (now >= nextPowerCheck) {
+    SYSTEM_POWER_STATUS power{};
+    eco = cfg.power && GetSystemPowerStatus(&power) &&
+          (power.SystemStatusFlag == 1 || power.ACLineStatus == 0);
+    nextPowerCheck = now + 1000;
+  }
+  const int rate = tracking.frameRate(seconds, eco);
+  setFrameRate(rate);
+  float dt = previous ? (now - previous) / 1000.f : 1.f / rate;
+  previous = now;
   for (auto &l : layers) {
     if (l->full && cfg.fullscreen) {
       if (IsWindowVisible(l->hwnd))
@@ -374,7 +393,7 @@ void tick() {
     l->world->step(dt,
                    {(pos.x - l->bounds.left) / l->scale,
                     (pos.y - l->bounds.top) / l->scale},
-                   cfg, eco);
+                   cfg, eco, tracking.isDragFrame(seconds));
     if (l->draw())
       hasDrawn = true;
   }
@@ -440,7 +459,7 @@ void action(int c) {
         l->world->snowman();
     }
   preferences(true);
-  nextGeometry = 0;
+  tracking.invalidate();
   schedule();
 }
 HMENU makeMenu(const std::vector<Item> &items) {

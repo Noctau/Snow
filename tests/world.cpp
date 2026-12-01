@@ -1,8 +1,62 @@
-#include "../src/world.hpp"
+#include "../src/window_tracking.hpp"
 #include <cassert>
 #include <iostream>
 using namespace snow;
+static void dragTracking() {
+  WindowTracking tracking;
+  World world(800, 600);
+  Window window{4, {80, 120, 420, 210}};
+  Point pointer{92, 130};
+  auto frame = [&](double t, bool pressed) {
+    if (!tracking.shouldSample(t, pressed, pointer))
+      return false;
+    if (world.layout({window}, 600))
+      tracking.geometryChanged(t);
+    return true;
+  };
+
+  assert(frame(1.0, false));
+  world.surfaces.front().depth[3] = 8;
+  assert(!frame(1.03, false));
+  assert(frame(1.06, true)); // A press interrupts the pending idle scan.
+  assert(tracking.frameRate(1.06, false) == 30);
+  Settings settings;
+  for (int i = 0; i < 12; ++i) {
+    double now = 1.09 + i / 60.;
+    window.frame.x += 8;
+    window.frame.y += 2;
+    pointer.x += 8;
+    pointer.y += 2;
+    assert(frame(now, true));
+    assert(tracking.frameRate(now, true) == 60);
+    assert(tracking.isDragFrame(now));
+    world.step(1.f / 60, pointer, settings, false, tracking.isDragFrame(now));
+    auto &shelf = world.surfaces.front();
+    assert(shelf.frame.x == window.frame.x && shelf.frame.y == window.frame.y);
+    assert(shelf.height(shelf.frame.x + 24) == 8);
+  }
+  assert(frame(1.28, false));
+  assert(tracking.isDragFrame(1.28));
+  world.step(1.f / 60, {pointer.x - 3, pointer.y}, settings, false,
+             tracking.isDragFrame(1.28));
+  assert(world.surfaces.front().depth[3] == 8);
+  window.frame.x = 150; // The compositor snaps the window after release.
+  assert(frame(1.30, false));
+  assert(!tracking.isDragFrame(1.30));
+  assert(world.surfaces.front().frame.x == 150);
+  assert(!frame(1.51, false));
+  assert(tracking.frameRate(1.51, true) == 15);
+  tracking.invalidate();
+  assert(frame(1.52, false));
+  pointer.x += 10;
+  assert(!frame(1.55, false)); // Ordinary cursor motion keeps the idle cadence.
+  assert(!world.layout({window}, 600));
+  window.frame.w += 40;
+  assert(world.layout({window}, 600));
+}
+
 int main() {
+  dragTracking();
   World w(640, 400, 81);
   Window front{7, {100, 50, 100, 150}}, back{9, {40, 110, 440, 200}};
   w.layout({front, back}, 380);

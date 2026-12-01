@@ -1,4 +1,5 @@
 #include "../menu.hpp"
+#include "../window_tracking.hpp"
 #include "Drawing.hpp"
 #include "ImportPicture.hpp"
 #import <Cocoa/Cocoa.h>
@@ -156,7 +157,8 @@ static void toggleLogin() {
   NSImage *badgeImage;
   bool importing;
   NSTimer *timer;
-  double previous, geometryAt;
+  double previous;
+  WindowTracking tracking;
   bool sleeping, sessionInactive;
 }
 @property BOOL smoke;
@@ -271,7 +273,7 @@ static void toggleLogin() {
     l.snowView = view;
     [layers addObject:l];
   }
-  geometryAt = 0;
+  tracking.invalidate();
   previous = 0;
 }
 - (void)workspace:(NSNotification *)n {
@@ -283,28 +285,38 @@ static void toggleLogin() {
     sessionInactive = true;
   if ([n.name isEqual:NSWorkspaceSessionDidBecomeActiveNotification])
     sessionInactive = false;
-  geometryAt = 0;
+  tracking.invalidate();
   [self schedule];
 }
-- (void)schedule {
-  [timer invalidate];
-  timer = nil;
-  if (cfg.paused || sleeping || sessionInactive) {
-    for (SnowLayer *l in layers)
-      [l orderOut:nil];
+- (void)setFrameRate:(int)rate {
+  const double interval = 1. / rate;
+  if (timer && std::abs(timer.timeInterval - interval) < .00001)
     return;
-  }
-  previous = 0;
-  bool eco = cfg.power && NSProcessInfo.processInfo.lowPowerModeEnabled;
-  timer = [NSTimer timerWithTimeInterval:1. / (eco ? 15 : 30)
+  [timer invalidate];
+  timer = [NSTimer timerWithTimeInterval:interval
                                   target:self
                                 selector:@selector(tick:)
                                 userInfo:nil
                                  repeats:YES];
-  timer.tolerance = .003;
+  timer.tolerance = rate == 60 ? 0 : .003;
   [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
 }
-- (void)geometry {
+- (void)schedule {
+  previous = 0;
+  tracking.invalidate();
+  if (cfg.paused || sleeping || sessionInactive) {
+    [timer invalidate];
+    timer = nil;
+    for (SnowLayer *l in layers)
+      [l orderOut:nil];
+    return;
+  }
+  bool eco = cfg.power && NSProcessInfo.processInfo.lowPowerModeEnabled;
+  [self setFrameRate:tracking.frameRate(NSProcessInfo.processInfo.systemUptime,
+                                        eco)];
+}
+- (BOOL)geometry {
+  bool changed = false;
   NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
       kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
       kCGNullWindowID));
@@ -340,21 +352,24 @@ static void toggleLogin() {
         l.full = YES;
       windows.push_back({[row[(id)kCGWindowNumber] unsignedIntValue], r});
     }
-    world.layout(windows, world.height);
+    if (world.layout(windows, world.height))
+      changed = true;
   }
+  return changed;
 }
 - (void)tick:(NSTimer *)t {
   double now = NSProcessInfo.processInfo.systemUptime;
   bool eco = cfg.power && NSProcessInfo.processInfo.lowPowerModeEnabled;
-  if (now >= geometryAt) {
-    [self geometry];
-    geometryAt = now + ((NSEvent.pressedMouseButtons & 1) ? .075 : .45);
-    if ((eco && timer.timeInterval < .05) || (!eco && timer.timeInterval > .05))
-      [self schedule];
-  }
-  float dt = previous ? now - previous : 1. / 30;
-  previous = now;
   NSPoint pos = NSEvent.mouseLocation;
+  bool pressed = CGEventSourceButtonState(
+      kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft);
+  if (tracking.shouldSample(now, pressed, {float(pos.x), float(pos.y)}) &&
+      [self geometry])
+    tracking.geometryChanged(now);
+  int rate = tracking.frameRate(now, eco);
+  [self setFrameRate:rate];
+  float dt = previous ? now - previous : 1. / rate;
+  previous = now;
   for (SnowLayer *l in layers) {
     if (cfg.fullscreen && l.full) {
       if (l.visible)
@@ -365,9 +380,12 @@ static void toggleLogin() {
       [l orderFrontRegardless];
     NSRect f = l.frame;
     l.snowView->world->step(
-        dt, {float(pos.x - NSMinX(f)), float(NSMaxY(f) - pos.y)}, cfg, eco);
+        dt, {float(pos.x - NSMinX(f)), float(NSMaxY(f) - pos.y)}, cfg, eco,
+        tracking.isDragFrame(now));
     l.snowView.settings = cfg;
     l.snowView.needsDisplay = YES;
+    if (rate == 60)
+      [l.snowView displayIfNeeded];
   }
 }
 - (void)populate:(NSMenu *)m items:(const std::vector<Item> &)items {
@@ -466,7 +484,7 @@ static void toggleLogin() {
         l.snowView->world->snowman();
     }
   saveSettings(cfg);
-  geometryAt = 0;
+  tracking.invalidate();
   [self schedule];
 }
 @end

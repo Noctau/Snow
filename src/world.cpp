@@ -84,8 +84,12 @@ void World::spawn(bool fill) {
   flakes.push_back({random() * (width + 80) - 40, fill ? random() * height : -5,
                     .15f + .85f * random(), 6.28f * random()});
 }
-void World::layout(const std::vector<Window> &windows, float ground) {
-  floorY = std::clamp(ground, 1.f, height);
+bool World::layout(const std::vector<Window> &windows, float ground) {
+  ground = std::clamp(ground, 1.f, height);
+  if (!surfaces.empty() && floorY == ground && previousWindows == windows)
+    return false;
+  previousWindows = windows;
+  floorY = ground;
   std::vector<Surface> next;
   occluders.clear();
   auto add = [&](uint64_t id, Rect f, bool floor) {
@@ -135,6 +139,7 @@ void World::layout(const std::vector<Window> &windows, float ground) {
                            });
                      }),
       balls.end());
+  return true;
 }
 void World::clear() {
   for (auto &s : surfaces)
@@ -209,12 +214,19 @@ void World::brush(Point p, float dt, int tool) {
   }
   lastMouse = p;
 }
-void World::step(float dt, Point cursor, const Settings &cfg, bool economical) {
+void World::step(float dt, Point cursor, const Settings &cfg, bool economical,
+                 bool draggingWindow) {
   if (cfg.paused || !(dt > 0))
     return;
   dt = std::min(dt, .1f);
   time += dt;
-  brush(cursor, dt, cfg.tool);
+  if (draggingWindow) {
+    // Grabbing a snowy title bar carries the snow along with the window.
+    lastMouse = cursor;
+    stillTime = 0;
+  } else {
+    brush(cursor, dt, cfg.tool);
+  }
   const float rate[] = {8, 22, 57};
   emission += dt * rate[cfg.weather] * std::clamp(width / 1200.f, .45f, 2.4f) *
               (economical ? .52f : 1.f);

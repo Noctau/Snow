@@ -19,6 +19,11 @@ struct Window {
   uint64_t id;
   Rect frame;
   bool shelf = true;
+  bool operator==(const Window &other) const {
+    return id == other.id && shelf == other.shelf && frame.x == other.frame.x &&
+           frame.y == other.frame.y && frame.w == other.frame.w &&
+           frame.h == other.frame.h;
+  }
 };
 struct Range {
   float a, b;
@@ -68,6 +73,7 @@ struct Ball {
   int stack;
 };
 class World {
+  std::vector<Window> previousWindows;
   std::mt19937 rng;
   float emission = 0, stillTime = 0, carried = 0, plowTimer = 0;
   Point lastMouse{-10000, -10000};
@@ -83,9 +89,9 @@ public:
   std::vector<Rect> occluders;
   std::vector<Ball> balls;
   World(float w, float h, uint32_t seed = 1);
-  void layout(const std::vector<Window> &frontToBack, float ground);
+  bool layout(const std::vector<Window> &frontToBack, float ground);
   void step(float dt, Point cursor, const Settings &settings,
-            bool economical = false);
+            bool economical = false, bool draggingWindow = false);
   void clear();
   void plow();
   void snowman();
