@@ -280,7 +280,7 @@ struct Layer {
   }
   bool draw() {
     painter->clearFrame();
-    paint(*painter, *world, cfg);
+    paint(*painter, *world, cfg, FlakeLayer::BehindWindows);
     SIZE size{bounds.right - bounds.left, bounds.bottom - bounds.top};
     POINT dst{bounds.left, bounds.top}, src{};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};

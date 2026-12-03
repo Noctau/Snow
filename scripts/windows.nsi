@@ -12,12 +12,12 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 Icon "${ROOT}\assets\Snow.ico"
 UninstallIcon "${ROOT}\assets\Snow.ico"
-VIProductVersion "1.1.2.0"
+VIProductVersion "1.1.3.0"
 VIAddVersionKey "ProductName" "Snow"
-VIAddVersionKey "ProductVersion" "1.1.2"
+VIAddVersionKey "ProductVersion" "1.1.3"
 VIAddVersionKey "CompanyName" "Noctau"
 VIAddVersionKey "FileDescription" "Snow Setup"
-VIAddVersionKey "FileVersion" "1.1.2"
+VIAddVersionKey "FileVersion" "1.1.3"
 VIAddVersionKey "LegalCopyright" "Copyright 2026 Nikita Bakurkin"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Snow.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Запустить Snow"
@@ -60,7 +60,7 @@ Section
   CreateShortcut "$SMPROGRAMS\Snow.lnk" "$INSTDIR\Snow.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NoctauSnow" "DisplayName" "Snow"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NoctauSnow" "Publisher" "Noctau"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NoctauSnow" "DisplayVersion" "1.1.2"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NoctauSnow" "DisplayVersion" "1.1.3"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NoctauSnow" "DisplayIcon" "$INSTDIR\Snow.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NoctauSnow" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd

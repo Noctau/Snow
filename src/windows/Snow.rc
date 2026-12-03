@@ -2,8 +2,8 @@
 1 ICON "assets/Snow.ico"
 2 RCDATA "assets/winter.png"
 1 VERSIONINFO
-FILEVERSION 1,1,2,0
-PRODUCTVERSION 1,1,2,0
+FILEVERSION 1,1,3,0
+PRODUCTVERSION 1,1,3,0
 FILEFLAGSMASK 0x3fL
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
@@ -14,11 +14,11 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "Noctau"
    VALUE "FileDescription", "Snow desktop snowfall"
-   VALUE "FileVersion", "1.1.2"
+   VALUE "FileVersion", "1.1.3"
    VALUE "InternalName", "Snow"
    VALUE "OriginalFilename", "Snow.exe"
    VALUE "ProductName", "Snow"
-   VALUE "ProductVersion", "1.1.2"
+   VALUE "ProductVersion", "1.1.3"
   END
  END
  BLOCK "VarFileInfo"

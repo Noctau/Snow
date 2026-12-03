@@ -226,7 +226,8 @@ void vehicle(Painter &p, const World &w, int mode) {
   p.picture({x + 14, y - 19, 15, 15}, true);
 }
 } // namespace
-void paint(Painter &p, const World &w, const Settings &settings) {
+void paint(Painter &p, const World &w, const Settings &settings,
+           FlakeLayer flakeLayer) {
   if (settings.scene)
     scene(p, w, settings.scene);
   for (auto &s : w.surfaces)
@@ -256,6 +257,8 @@ void paint(Painter &p, const World &w, const Settings &settings) {
     fragment(p, f);
   if (w.plowX >= -100)
     vehicle(p, w, settings.vehicle);
+  if (flakeLayer == FlakeLayer::BehindWindows)
+    p.beginScenery(w.occluders);
   for (auto f : w.flakes) {
     float r = .58f + f.depth * 1.66f;
     Ink c = 0xeaf6ff00u + uint32_t(85 + 160 * f.depth);
@@ -269,6 +272,8 @@ void paint(Painter &p, const World &w, const Settings &settings) {
     } else
       disc(p, f.x, f.y, r, c);
   }
+  if (flakeLayer == FlakeLayer::BehindWindows)
+    p.endScenery();
   if (w.heldBall()) {
     if (auto target = w.placement(w.pointer(), w.heldBall())) {
       for (const auto &surface : w.surfaces)

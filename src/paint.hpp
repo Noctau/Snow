@@ -18,5 +18,6 @@ struct Painter {
     polygon(p.begin(), p.size(), c);
   }
 };
-void paint(Painter &, const World &, const Settings &);
+enum class FlakeLayer { Foreground, BehindWindows };
+void paint(Painter &, const World &, const Settings &, FlakeLayer);
 } // namespace snow

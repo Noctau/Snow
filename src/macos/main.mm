@@ -131,7 +131,7 @@ static void toggleLogin() {
   auto ctx = NSGraphicsContext.currentContext.CGContext;
   CGContextClearRect(ctx, dirty);
   QuartzPainter p(ctx, self.picture, self.badge);
-  paint(p, *world, self.settings);
+  paint(p, *world, self.settings, FlakeLayer::Foreground);
   ++_renderedFrames;
 }
 @end

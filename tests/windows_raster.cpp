@@ -67,12 +67,39 @@ void panoramicGround(int width, int height, float scale) {
   for (int mode = 1; mode <= 3; ++mode) {
     painter.clearFrame();
     cfg.scene = mode;
-    paint(painter, world, cfg);
+    paint(painter, world, cfg, FlakeLayer::BehindWindows);
     for (int x = 0; x < width; ++x) {
       bool covered = window.contains({(x + .5f) / scale, (y + .5f) / scale});
       assert(bool(pixels[y * width + x]) == !covered);
       assert(pixels[(height - 1) * width + x] == 0);
     }
+  }
+}
+
+void flakesAtWindowEdges(float scale) {
+  constexpr int width = 134, height = 100;
+  World world(width / scale, height / scale);
+  Settings cfg;
+  // Both flake shapes straddle a frame, and one flake starts inside a window.
+  world.flakes = {{30, 19.5f, 1, .2f}, {19.5f, 29, .8f, 0},
+                  {37, 28, .9f, 0}, {8, 8, .8f, 0}};
+  std::vector<uint32_t> open(width * height), actual(width * height);
+  TestPainter desktop(open.data(), width, height, scale);
+  paint(desktop, world, cfg, FlakeLayer::BehindWindows);
+  TestPainter painter(actual.data(), width, height, scale);
+  for (float left : {20.f, 24.f, 65.f}) {
+    world.layout({{1, {left, 20, 30, 22}}, {2, {left + 10, 26, 22, 18}}},
+                 world.height);
+    painter.clearFrame();
+    paint(painter, world, cfg, FlakeLayer::BehindWindows);
+    for (int y = 0; y < height; ++y)
+      for (int x = 0; x < width; ++x) {
+        Point center{(x + .5f) / scale, (y + .5f) / scale};
+        bool covered = std::any_of(world.occluders.begin(), world.occluders.end(),
+                                   [&](Rect r) { return r.contains(center); });
+        auto i = y * width + x;
+        assert(actual[i] == (covered ? 0u : open[i]));
+      }
   }
 }
 
@@ -91,9 +118,9 @@ void movingScene(float scale) {
   for (int i = 0; i < 16; ++i) {
     world.step(1.f / 30, {float(i * 5), 27}, cfg, false);
     persistent.clearFrame();
-    paint(persistent, world, cfg);
+    paint(persistent, world, cfg, FlakeLayer::BehindWindows);
     TestPainter fresh(reference.data(), w, h, scale);
-    paint(fresh, world, cfg);
+    paint(fresh, world, cfg, FlakeLayer::BehindWindows);
     assert(frames == reference);
     assert(std::any_of(frames.begin(), frames.end(),
                        [](auto v) { return v >> 24; }));
@@ -102,6 +129,8 @@ void movingScene(float scale) {
 } // namespace
 int main() {
   primitives();
+  for (float scale : {1.f, 1.25f, 1.5f, 2.f})
+    flakesAtWindowEdges(scale);
   panoramicGround(394, 844, 1);
   panoramicGround(1365, 800, 1.25f);
   panoramicGround(3440, 1440, 1.5f);
